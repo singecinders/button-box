@@ -2,13 +2,13 @@
   "revision": "EU S8",
   "printable_front_transition": true,
   "units": "mm",
-  "scope": "Reusable S7 geometry with closed floor opening and no engravings",
+  "scope": "Reusable S7 geometry with closed floor opening and no engravings, re-fitted for the plain-box replacement speaker",
   "speaker": {
-    "front_width": 187.0,
-    "front_height": 56.0,
+    "front_width": 186.0,
+    "front_height": 50.0,
     "rear_width": 186.0,
-    "rear_height": 54.0,
-    "body_depth": 36.0,
+    "rear_height": 50.0,
+    "body_depth": 62.0,
     "grille_projection": 1.5,
     "front_rim_depth": 1.0,
     "corner_radius_trial": 16.0,
@@ -16,8 +16,8 @@
     "floor_z": 2.5
   },
   "fit": {
-    "end_span": 188.2,
-    "pocket_depth": 37.2,
+    "end_span": 187.2,
+    "pocket_depth": 63.2,
     "front_clearance": 0.2,
     "top_clearance": 1.4,
     "front_overlap": 1.1,
@@ -115,9 +115,9 @@
       "lid": 196.0
     },
     "unresolved": [
-      "R16 front/rear corner radius is a photo-based trial, not measured.",
-      "Centred linear taper and 1 mm rim depth are retained modelling assumptions.",
-      "Reported 0.9 mm protrusion conflicts with nominal recessed pose; STEP does not resolve this physical datum discrepancy.",
+      "Replacement speaker is a plain box measured externally at 186 x 50 x 62 mm body only; rear 186 x 50 cross-section assumed equal to the front and not measured.",
+      "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
+      "The 63.2 mm pocket moves the rear supports and rear ramps to Y +5.3...8.3, past the historical crop_rear_y -13 datum and print-verified support region; shell, rear approach and printed front-to-rear support datum need review before printing.",
       "Cable envelope and bend remain unmeasured.",
       "Exterior lid width compensation is retained from V7, not applied to the pocket."
     ]

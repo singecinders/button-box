@@ -1,6 +1,6 @@
 # European speaker enclosure · EU S8
 
-Reusable enclosure for the European EL001 speaker variant, based on the S7 full-box print that Dan reported was great on 15 September 2026. S8 closes the small bottom opening and removes all engraved identifiers. The source and filenames carry the revision; the physical parts have no numbers.
+Reusable enclosure, originally sized for the European EL001 speaker variant and re-fitted for a plain-box replacement speaker, based on the S7 full-box print that Dan reported was great on 15 September 2026. S8 closes the small bottom opening and removes all engraved identifiers. The source and filenames carry the revision; the physical parts have no numbers.
 
 ![EU S8 enclosure](review.png)
 
@@ -20,7 +20,7 @@ Use the two `*-print` parts for slicing in millimeters. The base floor and lid r
 
 The floor opening between the rear speaker supports is filled over X=-7.5…6.5, Y=-25.9…-13, Z=0…2.5 mm: **14 × 12.9 × 2.5 mm**. The cable recess above the floor remains. The only other added material fills the old engravings. A solid difference check found no removed material and no additions outside those regions ([comparison](verification/s7-comparison.json)).
 
-S7's B pocket depth of 37.2 mm, 30 mm central top support, integrated front lip, 0.8 mm front transition, mounting features and lid/base joint are retained. Nominal base size is 197 × 120 × 22.5 mm; lid size is 197.5 × 120 × 74.5 mm, with an assembled height of 82 mm. The existing lid width compensation is intentional and unchanged.
+S7's B 30 mm central top support, integrated front lip, 0.8 mm front transition, mounting features and lid/base joint are retained; the pocket is now sized for the plain-box replacement speaker. Nominal base size is 197 × 120 × 22.5 mm; lid size is 197.5 × 120 × 74.5 mm, with an assembled height of 82 mm. The existing lid width compensation is intentional and unchanged.
 
 ## Rebuild
 
@@ -34,8 +34,10 @@ python3 -m venv .venv
 
 The build regenerates STEP, print STL and [geometry checks](verification/geometry.json). CadQuery constructs analytic solids from dimensions and line/arc profiles; it does not wrap an STL mesh in STEP. The rear sketch profiles retain the earlier recovered outline. They are editable geometric data; some rear dimensions remain directly in `build.py`.
 
-Axes: X across the front, negative Y toward the speaker, Z upward from the base underside. The speaker reference is used for fit checks and is not exported as a printable part. The measured speaker front is 187 × 56 mm, rear 186 × 54 mm and total depth including grille 37.5 mm. R16 corners and the taper remain modeling assumptions; see the evidence entries in `parameters.json`.
+Axes: X across the front, negative Y toward the speaker, Z upward from the base underside. The speaker reference is used for fit checks and is not exported as a printable part. The replacement speaker is recorded as a plain 186 × 50 mm front and rear cross-section with a 62 mm body depth; see the evidence entries in `parameters.json` for the retained modelling assumptions.
 
 The build checks one valid solid per part, STEP round trips, watertight connected print meshes, and nominal speaker/lid/base intersections at eight positions including closed. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad; only zero-area triangles are removed before checking topology. STEP geometry is authoritative. STEP headers and ordering may differ between runs, so the recorded hashes identify this export rather than promise byte-identical regeneration.
+
+The replacement speaker is recorded as a plain box measuring 186 × 50 × 62 mm (width × height × body depth, excluding grille projection). The rear cross-section is assumed equal to the front and has not been measured, and the pocket is now sized at 63.2 mm for the 62 mm body. The prior EL001 measurements (front 187 × 56 mm, rear 186 × 54 mm, total depth 37.5 mm) are historical; the STEP exports still in `exports/` reflect the EL001 fit until rebuilt.
 
 The separate [reference assembly audit](verification/reference-assembly.json) covers 41 objects and 820 closed-pose pairs plus seven lifted-lid positions. It records intended contacts and approximate component/cable overlaps; it is not an all-clear for the physical assembly. Third-party/reference component meshes are not bundled, so that historical audit is not reproduced by `build.py`. Cable routing, button travel, fastener engagement, continuous assembly paths and the new floor still need physical verification. S7's positive print feedback does not establish S8 physical acceptance.
