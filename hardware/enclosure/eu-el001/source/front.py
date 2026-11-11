@@ -175,21 +175,34 @@ def build():
                 b,
             ),
         )
-    # Roof details retained from the current section: partial button opening and mic mount.
+    # Roof details: partial button opening and a rear-loading microphone cradle.
     cap = cap.cut(cylinder(-43, 0, 79.49, 83, 43.5), cylinder(-43, -43.5, 79.49, 83, 3))
-    for x, d in zip(M["post_x"], M["post_diameters"]):
-        post = cylinder(x, M["post_y"], M["post_z"], 79.55, d / 2)
-        collar = cq.Solid.makeCone(0, 4.5, 2.5, cq.Vector(x, M["post_y"], 77.05))
-        cap = fuse(cap, post, collar)
-        cap = cap.cut(
-            cylinder(
-                x,
-                M["post_y"],
-                M["post_z"] - 0.01,
-                M["post_z"] + M["pilot_depth"],
-                M["pilot_diameter"] / 2,
-            )
-        )
+    mic_seat_z = H["roof_under_z"] - M["height"] - M["top_clearance"]
+    mic_bottom_z = mic_seat_z - M["support_thickness"]
+    mic_x0 = M["center_x"] - M["width"] / 2 - M["side_clearance"]
+    mic_x1 = M["center_x"] + M["width"] / 2 + M["side_clearance"]
+    mic_y0 = M["center_y"] - M["depth"] / 2 - M["side_clearance"]
+    mic_y1 = M["center_y"] + M["depth"] / 2 + M["side_clearance"]
+    wall = M["wall_thickness"]
+    ledge = M["support_ledge"]
+    roof_join_z = H["roof_under_z"] + 0.05
+    cradle = fuse(
+        box([mic_x0 - wall, mic_y0 - wall, mic_bottom_z], [mic_x0, mic_y1, roof_join_z]),
+        box([mic_x1, mic_y0 - wall, mic_bottom_z], [mic_x1 + wall, mic_y1, roof_join_z]),
+        box(
+            [mic_x0 - wall, mic_y0 - wall, mic_bottom_z],
+            [mic_x1 + wall, mic_y0, roof_join_z],
+        ),
+        box(
+            [mic_x0 - wall, mic_y0, mic_bottom_z],
+            [mic_x0 + ledge, mic_y1, mic_seat_z],
+        ),
+        box(
+            [mic_x1 - ledge, mic_y0, mic_bottom_z],
+            [mic_x1 + wall, mic_y1, mic_seat_z],
+        ),
+    )
+    cap = fuse(cap, cradle)
     for y, length in zip(M["slot_y"], M["slot_lengths"]):
         slot = (
             cq.Workplane("XY")
@@ -293,10 +306,23 @@ def build():
         cable = cable.intersect(box([-110, front_edge - 5, S["floor_z"]], [110, 65, 90]))
     base = base.cut(cable, grille_clear).clean()
     speaker = fuse(body, grille)
+    microphone = box(
+        [
+            M["center_x"] - M["width"] / 2,
+            M["center_y"] - M["depth"] / 2,
+            mic_seat_z,
+        ],
+        [
+            M["center_x"] + M["width"] / 2,
+            M["center_y"] + M["depth"] / 2,
+            mic_seat_z + M["height"],
+        ],
+    )
     return {
         "base": base,
         "lid": cap.clean(),
         "speaker-reference": speaker,
+        "microphone-reference": microphone,
         "grille-reference": grille,
     }, {"cable": cable, "saddles": fuse(*saddles)}
 

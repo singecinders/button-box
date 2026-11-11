@@ -1,4 +1,4 @@
-"""EU S9 enclosure: extended speaker bay, closed floor and no labels."""
+"""EU S10 enclosure: extended speaker bay and slide-in microphone cradle."""
 
 from pathlib import Path
 import json
@@ -198,6 +198,7 @@ def build_parts():
         "base": f.fuse(front["base"], rearbase),
         "lid": f.fuse(front["lid"], rearlid),
         "speaker": front["speaker-reference"],
+        "microphone": front["microphone-reference"],
     }
 
 
@@ -226,6 +227,10 @@ def main():
     report["intersections_mm3"]["base/speaker"] = max(
         0, volume(parts["base"].intersect(parts["speaker"]))
     )
+    for role in ["base", "lid", "speaker"]:
+        report["intersections_mm3"][f"microphone/{role}"] = max(
+            0, volume(parts["microphone"].intersect(parts[role]))
+        )
     assert all(v < 0.005 for v in report["intersections_mm3"].values()), (
         "Inspect interference"
     )

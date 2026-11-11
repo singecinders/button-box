@@ -1,5 +1,5 @@
 {
-  "revision": "EU S9",
+  "revision": "EU S10",
   "units": "mm",
   "engraving": false,
   "parts": {
@@ -61,7 +61,7 @@
     "lid": {
       "valid": true,
       "solids": 1,
-      "volume_mm3": 189253.56357818263,
+      "volume_mm3": 199557.39961215618,
       "bounds_mm": [
         [
           -98.7500001,
@@ -74,21 +74,21 @@
           82.00000010000004
         ]
       ],
-      "faces": 151,
+      "faces": 154,
       "surface_types": {
-        "PLANE": 67,
-        "CYLINDER": 41,
+        "PLANE": 76,
+        "CYLINDER": 37,
         "TORUS": 4,
         "BSPLINE": 35,
-        "CONE": 4
+        "CONE": 2
       },
-      "precise_volume_mm3": 189253.98427402586,
-      "step_roundtrip_volume_mm3": 189253.98427395616
+      "precise_volume_mm3": 199557.8239134646,
+      "step_roundtrip_volume_mm3": 199557.82391338813
     },
     "lid-print": {
       "valid": true,
       "solids": 1,
-      "volume_mm3": 189253.56357818234,
+      "volume_mm3": 199557.39961215574,
       "bounds_mm": [
         [
           -98.7500001,
@@ -101,16 +101,16 @@
           74.5
         ]
       ],
-      "faces": 151,
+      "faces": 154,
       "surface_types": {
-        "PLANE": 67,
-        "CYLINDER": 41,
+        "PLANE": 76,
+        "CYLINDER": 37,
         "TORUS": 4,
         "BSPLINE": 35,
-        "CONE": 4
+        "CONE": 2
       },
-      "precise_volume_mm3": 189253.98427402554,
-      "step_roundtrip_volume_mm3": 189253.9842739535,
+      "precise_volume_mm3": 199557.82391346406,
+      "step_roundtrip_volume_mm3": 199557.82391338568,
       "zero_area_triangles_removed": 2
     }
   },
@@ -131,22 +131,25 @@
     "lid_lift_40/speaker": 0,
     "lid_lift_80/base": 0,
     "lid_lift_80/speaker": 0,
-    "base/speaker": 0
+    "base/speaker": 0,
+    "microphone/base": 0,
+    "microphone/lid": 0,
+    "microphone/speaker": 0
   },
   "files": {
-    "assembly.step": "a0243504fd16923901cf657c49d4aa2881fb62df28e889d8addb1a68d775b668",
-    "base-print.step": "fc02698ab427f0c1e82d414276cc3bfee6633e8c26127b316039fcbfda161be5",
+    "assembly.step": "7ee4920cfa6442048de0f2fc47b0151076392c245038fe24054205c6b5dd0a0e",
+    "base-print.step": "0d02d2184688bff04801a63536afed31827a285a11812a109f96b17b409667d6",
     "base-print.stl": "39117459a747d909f872d1bc6686711c91086823dc80064dfc73db73e7d81f84",
-    "base.step": "ad6de88e82559d33930f5db7f9e509260ed8368257d2124c76ca96964d939f90",
-    "lid-print.step": "9a1c411dc7540f28a24ea657806905692a48483b500263cb8382120ba4c354db",
-    "lid-print.stl": "d2deee1f5660de9646a44fada700c0363ad2bf088b1053265c86a8c6bf2e608f",
-    "lid.step": "ae9b3e603d05b7f2d790668358247e59807e8f2249ca4effcc7f6be33a2e87fa"
+    "base.step": "92557e4477094e9271ea90d108f799cfa415e48d97ee53d030cb941b898547b5",
+    "lid-print.step": "c57f13424f22f59d82768966e4b3ce97e07b8f728540a41bbb1c538f284c8bdf",
+    "lid-print.stl": "944c8bafce481dc058f14445f1b50f93d337d46abaad6e6b624aafe533a5a912",
+    "lid.step": "40fcc87b85e3c8b2cbe5492cb5c27df1ae66e8212e92b60aab32b2864e077a5c"
   },
   "source_files": {
-    "source/build.py": "2957eea6368a9b05d4216fe29257e8ca45ab3685df165a723b626750d7dfb435",
-    "source/front.py": "794e653c67c778eb295db719206571da88c8852644f92715d33daa4a163efad5",
+    "source/build.py": "9cbf4c02a35b540635e9a10438513f76c2f96e0ccfa09c32412e39e844aafd0f",
+    "source/front.py": "b6570cefae85eeb43456fd3139ed1286b846c491709a757e2c843ba891be5c3b",
     "source/section_profiles.py": "91d0be576853f0f818b6a9b066868096aaf1b032c43e763d3370bdbdb65ae9ad",
-    "parameters.json": "891626c904b7cedc3927f0929ca9c9373e5157c4fa1c6bdb6d7d9fc31453961b",
+    "parameters.json": "accb657627558a476d25841581bc58e3e10f39e25873397fcee2e48427f80967",
     "rear-sketches.json": "53701a046cb7c72828466ed544b5b8d161c6ede53b7dce52c39a36d439cbaad7"
   }
 }
