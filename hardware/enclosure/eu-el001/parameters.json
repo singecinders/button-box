@@ -1,8 +1,8 @@
 {
-  "revision": "EU S8",
+  "revision": "EU S9",
   "printable_front_transition": true,
   "units": "mm",
-  "scope": "Reusable S7 geometry with closed floor opening and no engravings, re-fitted for the plain-box replacement speaker",
+  "scope": "S8 geometry with a 30 mm front extension for the 62 mm deep replacement speaker, retaining the rear electronics layout",
   "speaker": {
     "front_width": 186.0,
     "front_height": 50.0,
@@ -12,7 +12,7 @@
     "grille_projection": 1.5,
     "front_rim_depth": 1.0,
     "corner_radius_trial": 16.0,
-    "front_y": -56.9,
+    "front_y": -86.9,
     "floor_z": 2.5
   },
   "fit": {
@@ -28,7 +28,8 @@
   "shell": {
     "base_width": 197.0,
     "lid_extra_each_side": 0.25,
-    "depth": 120.0,
+    "depth": 150.0,
+    "front_extension": 30.0,
     "height": 82.0,
     "outer_corner_radius": 8.0,
     "edge_radius": 3.0,
@@ -37,10 +38,10 @@
     "roof_under_z": 79.5,
     "crop_rear_y": -13.0,
     "inner_half_width": 96.0,
-    "inner_front_y": -57.9,
+    "inner_front_y": -87.9,
     "joint_front_radius": 4.0,
     "joint_corner_x": 92.0,
-    "joint_corner_y": -53.5,
+    "joint_corner_y": -83.5,
     "legacy_side_front_x": 94.951,
     "legacy_side_transition_y": -16.2113,
     "legacy_side_rear_x": 94.0
@@ -71,8 +72,8 @@
     "saddle_depth": 4.0,
     "saddle_top_z": 12.5,
     "ledge_half_width": 15.0,
-    "ledge_front_y": -59.0,
-    "ledge_rear_y": -47.0,
+    "ledge_front_y": -89.0,
+    "ledge_rear_y": -77.0,
     "ledge_thickness": 3.0,
     "ledge_ramp_height": 12.0,
     "cable_slot_x": [
@@ -117,7 +118,7 @@
     "unresolved": [
       "Replacement speaker is a plain box measured externally at 186 x 50 x 62 mm body only; rear 186 x 50 cross-section assumed equal to the front and not measured.",
       "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
-      "The 63.2 mm pocket moves the rear supports and rear ramps to Y +5.3...8.3, past the historical crop_rear_y -13 datum and print-verified support region; shell, rear approach and printed front-to-rear support datum need review before printing.",
+      "S9 extends the front shell by 30 mm and moves the speaker-facing features forward so the rear Pi mounts and ports retain their reviewed coordinates; the extended shell, speaker fit, support engagement and clearances still need physical verification.",
       "Cable envelope and bend remain unmeasured.",
       "Exterior lid width compensation is retained from V7, not applied to the pocket."
     ]

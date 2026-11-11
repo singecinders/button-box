@@ -1,4 +1,4 @@
-"""EU S8 reusable enclosure: analytic S7 geometry with a closed floor and no labels."""
+"""EU S9 enclosure: extended speaker bay, closed floor and no labels."""
 
 from pathlib import Path
 import json
@@ -9,6 +9,8 @@ from section_profiles import wire
 
 R = Path(__file__).resolve().parents[1]
 D = json.loads((R / "rear-sketches.json").read_text())
+P = json.loads((R / "parameters.json").read_text())
+H = P["shell"]
 OUT = R / "exports"
 OUT.mkdir(exist_ok=True)
 
@@ -64,14 +66,15 @@ def rootpost(x, y):
 def rear():
     outer = (
         cq.Workplane("XY")
-        .rect(197, 120)
-        .extrude(82)
+        .rect(H["base_width"], H["depth"])
+        .extrude(H["height"])
         .edges("|Z")
         .fillet(8)
         .faces(">Z or <Z")
         .edges()
         .fillet(3)
         .val()
+        .translate((0, -H.get("front_extension", 0) / 2, 0))
     )
     crop = f.box([-110, -13, -1], [110, 65, 90])
     base = f.fuse(
@@ -201,7 +204,7 @@ def build_parts():
 def main():
     parts = build_parts()
     report = {
-        "revision": "EU S8",
+        "revision": P["revision"],
         "units": "mm",
         "engraving": False,
         "parts": {},
@@ -226,7 +229,7 @@ def main():
     assert all(v < 0.005 for v in report["intersections_mm3"].values()), (
         "Inspect interference"
     )
-    assy = cq.Assembly(name="EU-S8-enclosure")
+    assy = cq.Assembly(name=P["revision"].replace(" ", "-") + "-enclosure")
     assy.add(parts["base"], name="Base", color=cq.Color(0.64, 0.76, 0.79))
     assy.add(parts["lid"], name="Lid", color=cq.Color(0.94, 0.93, 0.89))
     assy.export(str(OUT / "assembly.step"))
