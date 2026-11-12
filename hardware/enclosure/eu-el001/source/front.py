@@ -250,35 +250,23 @@ def build():
         S["floor_z"] + 1,
     )
     body = fuse(front_rim, cq.Solid.makeLoft([w1, w2], ruled=True))
-    gap = F["saddle_clearance"]
-    clearance = cq.Solid.makeLoft(
-        [
-            section_wire(
-                S["front_width"] + 2 * gap,
-                S["front_height"] + 2 * gap,
-                S["corner_radius_trial"] + gap,
-                S["front_y"] + 1,
-                S["floor_z"] - gap,
-            ),
-            section_wire(
-                S["rear_width"] + 2 * gap,
-                S["rear_height"] + 2 * gap,
-                S["corner_radius_trial"] + gap,
-                S["front_y"] + S["body_depth"],
-                S["floor_z"] + 1 - gap,
-            ),
-        ],
-        ruled=True,
-    )
-    saddles = []
-    for a, b in R["saddle_x_ranges"]:
-        for y in [S["front_y"] + 5, S["front_y"] + S["body_depth"] - 9]:
-            saddles.append(
-                box([a, y, 2.3], [b, y + R["saddle_depth"], R["saddle_top_z"]])
-                .cut(clearance)
-                .intersect(outer)
+    # Low straight guides leave tape clearance and stay below the side USB area.
+    side_wall_inner = max(S["front_width"], S["rear_width"]) / 2 + F["side_wall_clearance"]
+    side_wall_outer = side_wall_inner + R["side_wall_thickness"]
+    side_wall_y0 = S["front_y"] + R["side_wall_end_margin"]
+    side_wall_y1 = S["front_y"] + S["body_depth"] - R["side_wall_end_margin"]
+    side_walls = []
+    for a, b in [
+        (-side_wall_outer, -side_wall_inner),
+        (side_wall_inner, side_wall_outer),
+    ]:
+        side_walls.append(
+            box(
+                [a, side_wall_y0, S["floor_z"] - 0.2],
+                [b, side_wall_y1, R["side_wall_top_z"]],
             )
-    base = fuse(base, *saddles)
+        )
+    base = fuse(base, *side_walls)
     cable = box(
         [R["cable_slot_x"][0], S["front_y"] + S["body_depth"] - 5, -1],
         [R["cable_slot_x"][1], -12, R["cable_slot_top_z"]],
@@ -322,7 +310,7 @@ def build():
         "speaker-reference": speaker,
         "microphone-reference": microphone,
         "grille-reference": grille,
-    }, {"cable": cable, "saddles": fuse(*saddles)}
+    }, {"cable": cable, "side_walls": fuse(*side_walls)}
 
 
 def info(shape):

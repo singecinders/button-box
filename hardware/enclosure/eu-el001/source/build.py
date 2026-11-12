@@ -1,4 +1,4 @@
-"""EU S11 enclosure: widened USB side bays, speaker pocket and microphone cradle."""
+"""EU S12 enclosure: USB side bays and low tape-clearance speaker guides."""
 
 from pathlib import Path
 import json

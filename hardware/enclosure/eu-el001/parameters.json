@@ -1,8 +1,8 @@
 {
-  "revision": "EU S11",
+  "revision": "EU S12",
   "printable_front_transition": true,
   "units": "mm",
-  "scope": "S10 enclosure widened by 25 mm per side to leave open speaker-side USB and cable bays",
+  "scope": "S11 enclosure with two low, tape-clearance speaker guide walls replacing the four shaped saddles",
   "speaker": {
     "front_width": 186.0,
     "front_height": 50.0,
@@ -22,7 +22,7 @@
     "front_overlap": 1.1,
     "bottom_overlap": 2.2,
     "grille_clearance": 0.2,
-    "saddle_clearance": 0.4
+    "side_wall_clearance": 1.0
   },
   "shell": {
     "base_width": 247.0,
@@ -59,18 +59,9 @@
     ],
     "rear_thickness": 3.0,
     "rear_top_z": 22.5,
-    "saddle_x_ranges": [
-      [
-        -93.7,
-        -74
-      ],
-      [
-        74,
-        93.7
-      ]
-    ],
-    "saddle_depth": 4.0,
-    "saddle_top_z": 12.5,
+    "side_wall_thickness": 2.4,
+    "side_wall_top_z": 12.5,
+    "side_wall_end_margin": 4.0,
     "ledge_half_width": 15.0,
     "ledge_front_y": -89.0,
     "ledge_rear_y": -77.0,
@@ -118,7 +109,7 @@
       "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
       "S9 extends the front shell by 30 mm and moves the speaker-facing features forward so the rear Pi mounts and ports retain their reviewed coordinates; the extended shell, speaker fit, support engagement and clearances still need physical verification.",
       "The replacement microphone is treated as a plain 62.5 x 62.5 x 20 mm box; connector position, cable bend, acoustic inlet and actual corner shape are unmeasured. The S10 cradle has 0.6 mm side clearance, 0.5 mm top clearance and an open rear for insertion; fit, retention and short-ledge printing need physical verification.",
-      "S11 opens approximately 26-27 mm of internal space on each side of the centred speaker for its side USB connection; the actual USB side, plug envelope, cable bend and routing are unmeasured. Speaker lateral retention now relies on the front aperture and saddles rather than the former full-length side guide walls.",
+      "S11 opens approximately 26-27 mm of internal space on each side of the centred speaker for its side USB connection; the actual USB side, plug envelope, cable bend and routing are unmeasured. S12 replaces the four shaped saddles with two low straight side walls, each with 1.0 mm nominal speaker clearance for alignment and double-sided tape; tape provides the main retention and actual tape thickness needs physical verification.",
       "Cable envelope and bend remain unmeasured.",
       "Exterior lid width compensation is retained from V7, not applied to the pocket."
     ]

@@ -1,8 +1,8 @@
-# European speaker enclosure · EU S11
+# European speaker enclosure · EU S12
 
-Reusable enclosure for the plain-box replacement speaker and the 62.5 mm square replacement microphone. S11 widens both printable parts by 50 mm to accommodate the speaker's side USB connection. The S10 slide-in microphone cradle, S9 extended speaker bay and S8 closed floor are retained. The physical parts have no engraved numbers.
+Reusable enclosure for the plain-box replacement speaker and the 62.5 mm square replacement microphone. S12 replaces the four shaped speaker saddles with two low guide walls that leave room for double-sided tape. The S11 side USB bays, S10 slide-in microphone cradle, S9 extended speaker bay and S8 closed floor are retained. The physical parts have no engraved numbers.
 
-![EU S11 enclosure](review.png)
+![EU S12 enclosure](review.png)
 
 ## Files
 
@@ -16,13 +16,19 @@ Reusable enclosure for the plain-box replacement speaker and the 62.5 mm square 
 
 Use the two `*-print` parts for slicing in millimeters. The base floor and lid roof lie on Z=0; the lid interior faces upward. `assembly.step` is a review assembly, not a third printable part. Material: PLA. Slice for the actual printer and inspect the toolpath before printing; no machine-specific G-code is included.
 
-## Width change in S11
+## Speaker guide walls in S12
 
-The shell, internal side walls and lid/base joint move outward **25 mm on each side**. Nominal base size is **247 × 150 × 22.5 mm**; lid size is **247.5 × 150 × 74.5 mm**, with an assembled height of **82 mm**. Check that the 247.5 mm-wide lid fits the intended print bed before slicing.
+The four contoured bottom saddles are removed. Two straight walls now run along the speaker sides, starting and ending 4 mm from the speaker body ends. Each wall is **54 mm long** and **2.4 mm thick**, with its top at Z=12.5 mm, **10 mm above the speaker seat**.
+
+The nominal side clearance is **1.0 mm per side**, allowing loose alignment and room for double-sided tape. The tape provides the main speaker retention; verify its actual thickness and the speaker's rounded lower corners before assembly. The low walls leave the side USB bays open above them, but plug and cable routing still need a physical check.
+
+## Width retained from S11
+
+The shell, internal side walls and lid/base joint move outward **25 mm on each side** relative to S10. Nominal base size is **247 × 150 × 22.5 mm**; lid size is **247.5 × 150 × 74.5 mm**, with an assembled height of **82 mm**. Check that the 247.5 mm-wide lid fits the intended print bed before slicing.
 
 The speaker, microphone, Raspberry Pi mounts and rear port positions remain unchanged. Rear corner fastener axes move outward with the side walls, and the recovered rear profiles are widened without scaling their corner arcs or port shapes.
 
-The former full-length speaker side guide walls are removed, leaving approximately **26–27 mm of open internal space on each side** of the centred speaker for a USB plug and cable. The front aperture and base saddles retain the speaker. The actual USB side, connector envelope, cable bend and routing remain unmeasured and need a physical fit check.
+Approximately **26–27 mm of open internal space on each side** of the centred speaker remains available above the low S12 guide walls for a USB plug and cable. The front aperture and guide walls align the speaker, while double-sided tape provides retention. The actual USB side, connector envelope, cable bend and routing remain unmeasured and need a physical fit check.
 
 ## Microphone cradle retained from S10
 
@@ -32,7 +38,7 @@ Side and front walls are 2.4 mm thick. The support ledges project 2 mm inward an
 
 ## Speaker geometry retained from S9
 
-The speaker front, aperture, retaining ledge, saddles and rear supports are 30 mm forward of their S8 positions. The rear wall, Raspberry Pi mounts and rear ports keep their previous coordinates, preserving a flat electronics bay behind the deeper speaker.
+The speaker front, aperture, retaining ledge, side guide walls and rear supports are 30 mm forward of their S8 positions. The rear wall, Raspberry Pi mounts and rear ports keep their previous coordinates, preserving a flat electronics bay behind the deeper speaker.
 
 The speaker pocket is 63.2 mm deep for the 62 mm body. The speaker is recorded as a plain 186 × 50 mm front and rear cross-section; its rear cross-section is assumed equal to the front and has not been measured. The grille reference and aperture clearance derive from the speaker width and height. The prior EL001 measurements are historical.
 
@@ -54,4 +60,4 @@ Axes: X across the front, negative Y toward the speaker, Z upward from the base 
 
 The build checks one valid solid per part, STEP round trips, watertight connected print meshes, nominal speaker/lid/base intersections at eight positions including closed, and closed-pose microphone intersections with the lid, base and speaker. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad; only zero-area triangles are removed before checking topology. STEP geometry is authoritative. STEP headers and ordering may differ between runs, so the recorded hashes identify this export rather than promise byte-identical regeneration.
 
-The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit covering 41 objects and 820 closed-pose pairs plus seven lifted-lid positions. It does **not** cover the S11 shell, replacement speaker or replacement microphone, and it is not reproduced by `build.py`; third-party reference meshes are not bundled. Cable routing, button travel, fastener engagement, support engagement and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S11 physical acceptance.
+The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit covering 41 objects and 820 closed-pose pairs plus seven lifted-lid positions. It does **not** cover the S12 shell, replacement speaker or replacement microphone, and it is not reproduced by `build.py`; third-party reference meshes are not bundled. Cable routing, button travel, fastener engagement, support engagement and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S12 physical acceptance.
