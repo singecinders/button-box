@@ -2,7 +2,7 @@
 
 ## BOM
 
-Two build versions exist: the **US reference build** below (pairs with the [Original / US enclosure](enclosure/README.md)), and the **EU build** ([EU BOM](enclosure/eu-el001/BOM.md), pairs with the [EU S10 enclosure](enclosure/README.md)).
+Two build versions exist: the **US reference build** below (pairs with the [Original / US enclosure](enclosure/README.md)), and the **EU build** ([EU BOM](enclosure/eu-el001/BOM.md), pairs with the [EU S11 enclosure](enclosure/README.md)).
 
 | Item | Approx. price | Sources |
 | --- | ---: | --- |

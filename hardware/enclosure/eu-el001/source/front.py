@@ -72,9 +72,10 @@ def build():
         .translate((0, dy / 2, 0))
     )
     front_edge = dy / 2 - H["depth"] / 2
-    clip = box([-110, front_edge - 5, -1], [110, H["crop_rear_y"], 90])
+    x_clip = H["base_width"] / 2 + 11.5
+    clip = box([-x_clip, front_edge - 5, -1], [x_clip, H["crop_rear_y"], 90])
     # The existing mating skirt follows a rounded inner envelope, not the outer wall.
-    inner_wire = rounded_wire(192, H["depth"] - 5, 4).translate((0, dy / 2, 0))
+    inner_wire = rounded_wire(H["base_width"] - 5, H["depth"] - 5, 4).translate((0, dy / 2, 0))
     joint = cq.Solid.extrudeLinear(inner_wire, [], cq.Vector(0, 0, 90))
     xf = H["legacy_side_front_x"]
     yt = H["legacy_side_transition_y"]
@@ -84,23 +85,23 @@ def build():
         (xf, H["inner_front_y"]),
         (xf, -56.2 + dy),
         (xr, yt),
-        (96, yt),
-        (96, 65),
-        (-96, 65),
-        (-96, yt),
+        (H["inner_half_width"], yt),
+        (H["inner_half_width"], 65),
+        (-H["inner_half_width"], 65),
+        (-H["inner_half_width"], yt),
         (-xr, yt),
         (-xf, -56.2 + dy),
     ]
     cavity = xy_prism(cavity_points, 0, H["roof_under_z"])
-    cap = outer.intersect(box([-110, front_edge - 5, H["seam_z"]], [110, 65, 90])).cut(cavity)
+    cap = outer.intersect(box([-x_clip, front_edge - 5, H["seam_z"]], [x_clip, 65, 90])).cut(cavity)
     skirt = joint.intersect(
-        box([-110, -56.2 + dy, H["skirt_bottom_z"]], [110, yt, H["seam_z"] + 0.01])
+        box([-x_clip, -56.2 + dy, H["skirt_bottom_z"]], [x_clip, yt, H["seam_z"] + 0.01])
     ).cut(cavity)
     cap = fuse(cap, skirt)
     # Base cavity preserves the R4 joint and flat 2.5 mm speaker seat.
     base_cavity = fuse(joint, box([-xf, -57.1 + dy, 0], [xf, 65, 90]))
-    base_cavity = base_cavity.intersect(box([-110, front_edge - 5, S["floor_z"]], [110, 65, 90]))
-    base = outer.intersect(box([-110, front_edge - 5, 0], [110, 65, H["seam_z"]])).cut(base_cavity)
+    base_cavity = base_cavity.intersect(box([-x_clip, front_edge - 5, S["floor_z"]], [x_clip, 65, 90]))
+    base = outer.intersect(box([-x_clip, front_edge - 5, 0], [x_clip, 65, H["seam_z"]])).cut(base_cavity)
     inner_front = S["front_y"] - F["front_clearance"]
     aperture = profile(
         S["front_width"] - 2 * F["front_overlap"],
@@ -112,9 +113,9 @@ def build():
     )
     # Remove the original opening before constructing the integrated retaining face.
     cap = cap.cut(aperture)
-    front = outer.intersect(box([-110, -61 + dy, 0], [110, inner_front, 62]))
+    front = outer.intersect(box([-x_clip, -61 + dy, 0], [x_clip, inner_front, 62]))
     cap = fuse(
-        cap, front.cut(aperture).intersect(box([-110, front_edge - 5, H["seam_z"]], [110, 65, 90]))
+        cap, front.cut(aperture).intersect(box([-x_clip, front_edge - 5, H["seam_z"]], [x_clip, 65, 90]))
     )
     if P.get("printable_front_transition", False):
         # Removing the long holder exposes this 0.8mm step in roof-down printing.
@@ -134,12 +135,9 @@ def build():
     # Only the lower profile is scaled; the upper half keeps the tested aperture.
     base = base.cut(aperture)
     base = fuse(
-        base, front.cut(lower_aperture).intersect(box([-110, front_edge - 5, 0], [110, 65, seam]))
+        base, front.cut(lower_aperture).intersect(box([-x_clip, front_edge - 5, 0], [x_clip, 65, seam]))
     )
-    for a, b in [(-98.5, -F["end_span"] / 2), (F["end_span"] / 2, 98.5)]:
-        cap = fuse(
-            cap, outer.intersect(box([a, -60 + dy, 21], [b, -18.4, H["roof_under_z"]]))
-        )
+    # The former full-length speaker side guides are omitted so both USB bays stay open.
     z = S["floor_z"] + S["front_height"] + F["top_clearance"]
     cap = fuse(
         cap,
@@ -226,7 +224,7 @@ def build():
     # Preserve V7 exterior-only compensation; never scale the speaker pocket.
     factor = 1 + H["lid_extra_each_side"] / (H["base_width"] / 2)
     skin = scale(cap, x=factor).cut(scale(outer, x=1 - 0.02 / (H["base_width"] / 2)))
-    skin = skin.intersect(box([-110, front_edge - 5, seam], [110, H["crop_rear_y"], 90]))
+    skin = skin.intersect(box([-x_clip, front_edge - 5, seam], [x_clip, H["crop_rear_y"], 90]))
     cap = fuse(cap, skin)
     # Reference housing has a measured front/rear size and an assumed centred taper.
     front_rim = profile(
@@ -303,7 +301,7 @@ def build():
     )
     # Optional floor closure keeps the existing cable space above the seat.
     if P.get("close_floor_opening", False):
-        cable = cable.intersect(box([-110, front_edge - 5, S["floor_z"]], [110, 65, 90]))
+        cable = cable.intersect(box([-x_clip, front_edge - 5, S["floor_z"]], [x_clip, 65, 90]))
     base = base.cut(cable, grille_clear).clean()
     speaker = fuse(body, grille)
     microphone = box(

@@ -1,8 +1,8 @@
 {
-  "revision": "EU S10",
+  "revision": "EU S11",
   "printable_front_transition": true,
   "units": "mm",
-  "scope": "S9 speaker enclosure with a slide-in cradle and enlarged sound slots for the 62.5 mm square replacement microphone",
+  "scope": "S10 enclosure widened by 25 mm per side to leave open speaker-side USB and cable bays",
   "speaker": {
     "front_width": 186.0,
     "front_height": 50.0,
@@ -16,7 +16,6 @@
     "floor_z": 2.5
   },
   "fit": {
-    "end_span": 187.2,
     "pocket_depth": 63.2,
     "front_clearance": 0.2,
     "top_clearance": 1.4,
@@ -26,7 +25,8 @@
     "saddle_clearance": 0.4
   },
   "shell": {
-    "base_width": 197.0,
+    "base_width": 247.0,
+    "side_extension": 25.0,
     "lid_extra_each_side": 0.25,
     "depth": 150.0,
     "front_extension": 30.0,
@@ -37,14 +37,14 @@
     "skirt_bottom_z": 7.5,
     "roof_under_z": 79.5,
     "crop_rear_y": -13.0,
-    "inner_half_width": 96.0,
+    "inner_half_width": 121.0,
     "inner_front_y": -87.9,
     "joint_front_radius": 4.0,
-    "joint_corner_x": 92.0,
+    "joint_corner_x": 117.0,
     "joint_corner_y": -83.5,
-    "legacy_side_front_x": 94.951,
+    "legacy_side_front_x": 119.951,
     "legacy_side_transition_y": -16.2113,
-    "legacy_side_rear_x": 94.0
+    "legacy_side_rear_x": 119.0
   },
   "retainers": {
     "rear_x_ranges": [
@@ -118,6 +118,7 @@
       "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
       "S9 extends the front shell by 30 mm and moves the speaker-facing features forward so the rear Pi mounts and ports retain their reviewed coordinates; the extended shell, speaker fit, support engagement and clearances still need physical verification.",
       "The replacement microphone is treated as a plain 62.5 x 62.5 x 20 mm box; connector position, cable bend, acoustic inlet and actual corner shape are unmeasured. The S10 cradle has 0.6 mm side clearance, 0.5 mm top clearance and an open rear for insertion; fit, retention and short-ledge printing need physical verification.",
+      "S11 opens approximately 26-27 mm of internal space on each side of the centred speaker for its side USB connection; the actual USB side, plug envelope, cable bend and routing are unmeasured. Speaker lateral retention now relies on the front aperture and saddles rather than the former full-length side guide walls.",
       "Cable envelope and bend remain unmeasured.",
       "Exterior lid width compensation is retained from V7, not applied to the pocket."
     ]

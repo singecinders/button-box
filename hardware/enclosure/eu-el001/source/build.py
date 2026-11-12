@@ -1,4 +1,4 @@
-"""EU S10 enclosure: extended speaker bay and slide-in microphone cradle."""
+"""EU S11 enclosure: widened USB side bays, speaker pocket and microphone cradle."""
 
 from pathlib import Path
 import json
@@ -17,7 +17,9 @@ OUT.mkdir(exist_ok=True)
 
 def extrude(key, z0, z1):
     return cq.Solid.extrudeLinear(
-        wire(D[key]["primitives"]), [], cq.Vector(0, 0, z1 - z0)
+        wire(D[key]["primitives"], H.get("side_extension", 0)),
+        [],
+        cq.Vector(0, 0, z1 - z0),
     ).translate((0, 0, z0))
 
 
@@ -76,23 +78,25 @@ def rear():
         .val()
         .translate((0, -H.get("front_extension", 0) / 2, 0))
     )
-    crop = f.box([-110, -13, -1], [110, 65, 90])
+    x_clip = H["base_width"] / 2 + 11.5
+    crop = f.box([-x_clip, -13, -1], [x_clip, 65, 90])
     base = f.fuse(
-        outer.intersect(crop).intersect(f.box([-110, -65, 0], [110, 65, 2.5])),
+        outer.intersect(crop).intersect(f.box([-x_clip, -65, 0], [x_clip, 65, 2.5])),
         extrude("base-wall", 2.5, 15.5),
         extrude("base-skirt", 15.5, 20.5),
     )
     lid = f.fuse(
         extrude("lid-lower", 15.5, 20.5),
         extrude("lid-wall", 20.5, 79.5),
-        outer.intersect(crop).intersect(f.box([-110, -65, 79.5], [110, 65, 83])),
+        outer.intersect(crop).intersect(f.box([-x_clip, -65, 79.5], [x_clip, 65, 83])),
     )
     base = base.intersect(outer)
     lid = lid.intersect(outer)
     for x in [8.5, 66.5]:
         for y in [2.2, 51.2]:
             base = f.fuse(base, rootpost(x, y).intersect(outer))
-    for x in [-90.739311218, 90.739311218]:
+    rear_screw_x = 90.739311218 + H.get("side_extension", 0)
+    for x in [-rear_screw_x, rear_screw_x]:
         y = 52.239311218
         base = base.cut(f.cylinder(x, y, -1, 7, 3), f.cylinder(x, y, 7, 20.6, 1.4))
         lid = lid.cut(
@@ -136,7 +140,10 @@ def rear():
         False,
     )
     lid = lid.cut(groove)
-    skin = f.scale(lid, x=1 + 0.25 / 98.5).cut(f.scale(outer, x=1 - 0.02 / 98.5))
+    half_width = H["base_width"] / 2
+    skin = f.scale(lid, x=1 + H["lid_extra_each_side"] / half_width).cut(
+        f.scale(outer, x=1 - 0.02 / half_width)
+    )
     lid = f.fuse(lid, skin)
     return base.clean(), lid.clean()
 

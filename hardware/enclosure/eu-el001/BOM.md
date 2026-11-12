@@ -1,6 +1,6 @@
 # EU BOM — BB-PI4-EU-001
 
-Reference parts list for the **European EU S10 enclosure** (replacement speaker and microphone).
+Reference parts list for the **European EU S11 enclosure** (widened for speaker-side USB).
 Print files: [base-print.stl](exports/base-print.stl) · [lid-print.stl](exports/lid-print.stl).
 
 Prices checked 27 Sep 2026; retailers change stock and pricing. We don't endorse any retailer.
@@ -15,8 +15,8 @@ Prices checked 27 Sep 2026; retailers change stock and pricing. We don't endorse
 | 6 | EG STARTS 100 mm illuminated arcade button, blue | 1 | [amazon.de €11.00](https://www.amazon.de/dp/B072JLSH34) | |
 | 7 | Waveshare PN532 NFC HAT | 1 | — | Seated directly on the Pi. Out of stock at every EU retailer checked on 27 Sep 2026 |
 | 8 | Full-size NFC cards | — | [nfc-tag-shop.de €1.69/pc from 10](https://www.nfc-tag-shop.de/NFC-Karte-PVC-85-6-x-54-mm-NTAG213-180-Byte-orange-matt/17068) | NTAG213, credit-card format; 3+ intended age |
-| 9 | Enclosure lid (EU S10, 3D-printed) | 1 | Print it | [lid-print.stl](exports/lid-print.stl) |
-| 10 | Enclosure base (EU S10, 3D-printed) | 1 | Print it | [base-print.stl](exports/base-print.stl) |
+| 9 | Enclosure lid (EU S11, 3D-printed) | 1 | Print it | [lid-print.stl](exports/lid-print.stl) — 247.5 mm wide; check print-bed capacity |
+| 10 | Enclosure base (EU S11, 3D-printed) | 1 | Print it | [base-print.stl](exports/base-print.stl) — 247 mm wide; check print-bed capacity |
 | 11 | Mounting fasteners | — | [Conrad €16.95](https://www.conrad.de/de/p/thicon-models-20139-schraubensortiment-300-st-2898917.html) | M3 screw/nut/washer assortment, 300 pc |
 | 12 | Internal wiring / connectors | — | — | Match terminal sizes on your button before ordering |
 | 13 | PLA feedstock | — | [3DJake $18.05/kg](https://www.3djake.com/esun/pla-black-7?sai=11751) | eSUN PLA+, 1.75 mm |
