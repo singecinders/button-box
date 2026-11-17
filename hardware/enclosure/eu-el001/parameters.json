@@ -1,8 +1,8 @@
 {
-  "revision": "EU S12",
+  "revision": "EU S13",
   "printable_front_transition": true,
   "units": "mm",
-  "scope": "S11 enclosure with two low, tape-clearance speaker guide walls replacing the four shaped saddles",
+  "scope": "S12 enclosure with the front extension reduced by 8 mm while preserving the speaker fit and rear electronics datum",
   "speaker": {
     "front_width": 186.0,
     "front_height": 50.0,
@@ -12,7 +12,7 @@
     "grille_projection": 1.5,
     "front_rim_depth": 1.0,
     "corner_radius_trial": 16.0,
-    "front_y": -86.9,
+    "front_y": -78.9,
     "floor_z": 2.5
   },
   "fit": {
@@ -28,20 +28,20 @@
     "base_width": 247.0,
     "side_extension": 25.0,
     "lid_extra_each_side": 0.25,
-    "depth": 150.0,
-    "front_extension": 30.0,
+    "depth": 142.0,
+    "front_extension": 22.0,
     "height": 82.0,
     "outer_corner_radius": 8.0,
     "edge_radius": 3.0,
     "seam_z": 15.5,
     "skirt_bottom_z": 7.5,
     "roof_under_z": 79.5,
-    "crop_rear_y": -13.0,
+    "crop_rear_y": -8.0,
     "inner_half_width": 121.0,
-    "inner_front_y": -87.9,
+    "inner_front_y": -79.9,
     "joint_front_radius": 4.0,
     "joint_corner_x": 117.0,
-    "joint_corner_y": -83.5,
+    "joint_corner_y": -75.5,
     "legacy_side_front_x": 119.951,
     "legacy_side_transition_y": -16.2113,
     "legacy_side_rear_x": 119.0
@@ -61,10 +61,13 @@
     "rear_top_z": 22.5,
     "side_wall_thickness": 2.4,
     "side_wall_top_z": 12.5,
-    "side_wall_end_margin": 4.0,
+    "side_wall_y": [
+      -82.9,
+      -28.9
+    ],
     "ledge_half_width": 15.0,
-    "ledge_front_y": -89.0,
-    "ledge_rear_y": -77.0,
+    "ledge_front_y": -81.0,
+    "ledge_rear_y": -69.0,
     "ledge_thickness": 3.0,
     "ledge_ramp_height": 12.0,
     "cable_slot_x": [
@@ -107,7 +110,7 @@
     "unresolved": [
       "Replacement speaker is a plain box measured externally at 186 x 50 x 62 mm body only; rear 186 x 50 cross-section assumed equal to the front and not measured.",
       "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
-      "S9 extends the front shell by 30 mm and moves the speaker-facing features forward so the rear Pi mounts and ports retain their reviewed coordinates; the extended shell, speaker fit, support engagement and clearances still need physical verification.",
+      "S13 reduces the S9 front extension from 30 to 22 mm and moves the speaker-facing features 8 mm toward the rear electronics; the rear Pi mounts and ports retain their reviewed coordinates. The two S12 side guide walls retain their original Y datum and are clipped only by the shallower outer front; rear supports move with the speaker to avoid interference. The shortened shell, speaker fit, guide engagement, reduced rear-support approach and remaining electronics clearance need physical verification.",
       "The replacement microphone is treated as a plain 62.5 x 62.5 x 20 mm box; connector position, cable bend, acoustic inlet and actual corner shape are unmeasured. The S10 cradle has 0.6 mm side clearance, 0.5 mm top clearance and an open rear for insertion; fit, retention and short-ledge printing need physical verification.",
       "S11 opens approximately 26-27 mm of internal space on each side of the centred speaker for its side USB connection; the actual USB side, plug envelope, cable bend and routing are unmeasured. S12 replaces the four shaped saddles with two low straight side walls, each with 1.0 mm nominal speaker clearance for alignment and double-sided tape; tape provides the main retention and actual tape thickness needs physical verification.",
       "Cable envelope and bend remain unmeasured.",

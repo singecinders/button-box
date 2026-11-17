@@ -156,6 +156,8 @@ def build():
         ),
     )
     rear_face = inner_front + F["pocket_depth"]
+    rear_ramp_start = rear_face + 2.9
+    assert H["crop_rear_y"] > rear_ramp_start, "Rear speaker-support ramp collapsed"
     for a, b in R["rear_x_ranges"]:
         base = fuse(
             base,
@@ -165,9 +167,9 @@ def build():
             ),
             x_prism(
                 [
-                    (rear_face + 2.9, 2.3),
+                    (rear_ramp_start, 2.3),
                     (H["crop_rear_y"], 2.3),
-                    (rear_face + 2.9, 20.5),
+                    (rear_ramp_start, 20.5),
                 ],
                 a,
                 b,
@@ -253,8 +255,8 @@ def build():
     # Low straight guides leave tape clearance and stay below the side USB area.
     side_wall_inner = max(S["front_width"], S["rear_width"]) / 2 + F["side_wall_clearance"]
     side_wall_outer = side_wall_inner + R["side_wall_thickness"]
-    side_wall_y0 = S["front_y"] + R["side_wall_end_margin"]
-    side_wall_y1 = S["front_y"] + S["body_depth"] - R["side_wall_end_margin"]
+    # Keep the S12 guide datum independent of speaker/front depth adjustments.
+    side_wall_y0, side_wall_y1 = R["side_wall_y"]
     side_walls = []
     for a, b in [
         (-side_wall_outer, -side_wall_inner),
@@ -264,7 +266,7 @@ def build():
             box(
                 [a, side_wall_y0, S["floor_z"] - 0.2],
                 [b, side_wall_y1, R["side_wall_top_z"]],
-            )
+            ).intersect(outer)
         )
     base = fuse(base, *side_walls)
     cable = box(

@@ -1,4 +1,4 @@
-"""EU S12 enclosure: USB side bays and low tape-clearance speaker guides."""
+"""EU S13 enclosure: compact speaker depth, USB bays and microphone cradle."""
 
 from pathlib import Path
 import json
@@ -79,7 +79,7 @@ def rear():
         .translate((0, -H.get("front_extension", 0) / 2, 0))
     )
     x_clip = H["base_width"] / 2 + 11.5
-    crop = f.box([-x_clip, -13, -1], [x_clip, 65, 90])
+    crop = f.box([-x_clip, H["crop_rear_y"], -1], [x_clip, 65, 90])
     base = f.fuse(
         outer.intersect(crop).intersect(f.box([-x_clip, -65, 0], [x_clip, 65, 2.5])),
         extrude("base-wall", 2.5, 15.5),
