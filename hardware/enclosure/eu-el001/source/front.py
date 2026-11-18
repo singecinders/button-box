@@ -66,10 +66,11 @@ def microphone_cradle():
     wall = M["wall_thickness"]
     ledge = M["support_ledge"]
     roof_join_z = H["roof_under_z"] + 0.05
+    # Open toward negative Y so the microphone loads from the front of the lid.
     return fuse(
-        box([x0 - wall, y0 - wall, bottom_z], [x0, y1, roof_join_z]),
-        box([x1, y0 - wall, bottom_z], [x1 + wall, y1, roof_join_z]),
-        box([x0 - wall, y0 - wall, bottom_z], [x1 + wall, y0, roof_join_z]),
+        box([x0 - wall, y0, bottom_z], [x0, y1 + wall, roof_join_z]),
+        box([x1, y0, bottom_z], [x1 + wall, y1 + wall, roof_join_z]),
+        box([x0 - wall, y1, bottom_z], [x1 + wall, y1 + wall, roof_join_z]),
         box([x0 - wall, y0, bottom_z], [x0 + ledge, y1, seat_z]),
         box([x1 - ledge, y0, bottom_z], [x1 + wall, y1, seat_z]),
     )

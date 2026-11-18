@@ -1,8 +1,8 @@
-# European speaker enclosure · EU S14
+# European speaker enclosure · EU S15
 
-Reusable enclosure for **two 86 × 80 × 102 mm speakers** and the 62.5 mm square replacement microphone. S14 uses separate front apertures, low alignment guides and a central divider for the speaker pair. The microphone moves above the rear Raspberry Pi bay so the case can remain compact. The physical parts have no engraved numbers.
+Reusable enclosure for **two 86 × 80 × 102 mm speakers** and the 62.5 mm square replacement microphone. S14 uses separate front apertures, low alignment guides and a central divider for the speaker pair. S15 reverses the microphone cradle so it opens from the front of the lid rather than toward the rear case wall. The physical parts have no engraved numbers.
 
-![EU S14 dual-speaker enclosure](review.png)
+![EU S15 dual-speaker enclosure](review.png)
 
 ## Files
 
@@ -28,7 +28,7 @@ Nominal base size is **247 × 160 × 22.5 mm**. Lid size is **247.5 × 160 × 10
 
 ## Relocated microphone
 
-The 62.5 × 62.5 × 20 mm microphone remains in a rear-loading cradle with 0.6 mm side clearance and 0.5 mm roof clearance. Its centre moves to **Y=20 mm**, behind the speakers and above the Raspberry Pi bay. This avoids increasing the case height enough to stack the microphone above the 102 mm speakers.
+The 62.5 × 62.5 × 20 mm microphone remains in a cradle with 0.6 mm side clearance and 0.5 mm roof clearance. Its centre is **Y=20 mm**, behind the speakers and above the Raspberry Pi bay. In S15 the opening faces the front of the lid (negative Y) and the stop wall faces the rear. Slide the microphone in from the front while the lid is removed and before installing the speakers; the rear case wall no longer blocks insertion.
 
 The three sound slots move to **Y=36, 40 and 44 mm**, behind the retained NFC roof outline. Their lengths remain 42, 48 and 42 mm, each 2 mm wide. The cradle crosses the internal front/rear construction boundary and is generated in both halves before joining.
 
@@ -48,6 +48,6 @@ The build regenerates STEP, print STL and [geometry checks](verification/geometr
 
 Axes: X across the front, negative Y toward the speakers, Z upward from the base underside. Speaker and microphone reference envelopes are used for fit checks and are not exported as printable parts. Speaker rear cross-sections, corner radii, grille details and connector positions remain modelling assumptions; see `parameters.json`.
 
-The build checks one valid solid per printable part, STEP round trips, watertight connected print meshes, two speaker reference solids, expected lid height, complete microphone-cradle coverage and open microphone slots. It also checks speaker/lid/base intersections at eight lid positions and closed-pose microphone intersections with the lid, base and both speakers. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad. STEP geometry is authoritative; recorded hashes identify this export rather than promise byte-identical regeneration.
+The build checks one valid solid per printable part, STEP round trips, watertight connected print meshes, two speaker reference solids, expected lid height, complete microphone-cradle coverage, open microphone slots and a swept 20 mm front-insertion path. It also checks speaker/lid/base intersections at eight lid positions and closed-pose microphone intersections with the lid, base and both speakers. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad. STEP geometry is authoritative; recorded hashes identify this export rather than promise byte-identical regeneration.
 
-The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit. It does **not** cover S14, the speaker pair, relocated microphone or revised clearances, and it is not reproduced by `build.py`. Cable routing, button travel, fastener engagement, speaker insertion, tape retention and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S14 physical acceptance.
+The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit. It does **not** cover S15, the speaker pair, relocated microphone or revised clearances, and it is not reproduced by `build.py`. Cable routing, button travel, fastener engagement, speaker insertion, tape retention and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S15 physical acceptance.

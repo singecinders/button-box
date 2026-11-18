@@ -1,4 +1,4 @@
-"""EU S14 enclosure: dual tall speakers and a rear microphone cradle."""
+"""EU S15 enclosure: dual tall speakers and a front-loading microphone cradle."""
 
 from pathlib import Path
 import json
@@ -253,6 +253,14 @@ def main():
         report["intersections_mm3"][f"microphone_slot_{index}/lid"] = max(
             0, volume(parts["lid"].intersect(slot))
         )
+    microphone_bounds = parts["microphone"].BoundingBox()
+    insertion = f.box(
+        [microphone_bounds.xmin, microphone_bounds.ymin - 20, microphone_bounds.zmin],
+        [microphone_bounds.xmax, microphone_bounds.ymax, microphone_bounds.zmax],
+    )
+    report["intersections_mm3"]["microphone_insertion/lid"] = max(
+        0, volume(parts["lid"].intersect(insertion))
+    )
     cradle = f.microphone_cradle()
     cradle_volume = volume(cradle)
     report["microphone_cradle_coverage"] = volume(
