@@ -1,8 +1,8 @@
-# European speaker enclosure · EU S13
+# European speaker enclosure · EU S14
 
-Reusable enclosure for the plain-box replacement speaker and the 62.5 mm square replacement microphone. S13 removes 8 mm of excess case depth while preserving the speaker fit and rear electronics positions. The S12 tape-clearance guide walls, S11 side USB bays, S10 slide-in microphone cradle and S8 closed floor are retained. The physical parts have no engraved numbers.
+Reusable enclosure for **two 86 × 80 × 102 mm speakers** and the 62.5 mm square replacement microphone. S14 uses separate front apertures, low alignment guides and a central divider for the speaker pair. The microphone moves above the rear Raspberry Pi bay so the case can remain compact. The physical parts have no engraved numbers.
 
-![EU S13 enclosure](review.png)
+![EU S14 dual-speaker enclosure](review.png)
 
 ## Files
 
@@ -16,39 +16,23 @@ Reusable enclosure for the plain-box replacement speaker and the 62.5 mm square 
 
 Use the two `*-print` parts for slicing in millimeters. The base floor and lid roof lie on Z=0; the lid interior faces upward. `assembly.step` is a review assembly, not a third printable part. Material: PLA. Slice for the actual printer and inspect the toolpath before printing; no machine-specific G-code is included.
 
-## Depth reduction in S13
+## Dual-speaker layout
 
-The front extension is reduced from 30 to **22 mm** relative to the original S7/S8 front datum. The outer front, speaker, aperture, retaining ledge and rear supports move **8 mm toward the rear**, reducing total depth from 150 to **142 mm**. The two low side guide walls retain their S12 longitudinal datum. The rear wall, Raspberry Pi mounts, rear ports and microphone cradle keep their previous coordinates.
+Each speaker is modelled as an **86 mm wide × 80 mm deep × 102 mm high** plain envelope. Their centres are X=-45 mm and X=+45 mm, producing two separate front apertures. Including the central divider and fitting gaps, the pair spans X=-88…88 mm.
 
-Nominal base size is **247 × 142 × 22.5 mm**; lid size is **247.5 × 142 × 74.5 mm**, with an assembled height of **82 mm**. The front grille-to-wall relationship is unchanged. The internal front/rear construction split moves to the existing Y=-8 mm side-wall datum to retain a valid rear-support approach ramp. Electronics clearance and speaker insertion need physical verification after the depth reduction.
+The divider is a **2 mm low wall**, with **1.0 mm nominal clearance** between it and each speaker. Matching outer guide walls are 2.4 mm thick and also have 1.0 mm speaker clearance. All three walls occupy Y=-82.9…-28.9 mm and rise 10 mm above the speaker seat. The divider prevents the speakers touching and helps alignment; double-sided tape provides the main retention. Verify tape thickness and engagement with the speakers' actual lower corners.
 
-## Speaker guide walls retained from S12
+The speaker pocket is **81.2 mm deep**, giving 1.2 mm total depth allowance. Nominal roof clearance is **1.4 mm**. One rear support block lies under each speaker. The old central upper ledge/ramp and printable front transition are removed because they do not fit the compact tall-speaker layout.
 
-The four contoured bottom saddles are removed. Two straight walls run along the speaker sides at the fixed S12 datum Y=-82.9…-28.9 mm, independently of later speaker-depth adjustments. The S13 outer front trims 0.9 mm from their front ends, so the printed walls occupy Y=-82…-28.9 mm; their rear ends and X/Z positions are unchanged from S12. Each wall is **2.4 mm thick**, with its top at Z=12.5 mm, **10 mm above the speaker seat**, and overlaps 50 mm of the shifted speaker body.
+Nominal base size is **247 × 160 × 22.5 mm**. Lid size is **247.5 × 160 × 100.9 mm**, giving an assembled height of **108.4 mm**. Check print-bed and build-height capacity before slicing.
 
-The nominal side clearance is **1.0 mm per side**, allowing loose alignment and room for double-sided tape. The tape provides the main speaker retention; verify its actual thickness and the speaker's rounded lower corners before assembly. The low walls leave the side USB bays open above them, but plug and cable routing still need a physical check.
+## Relocated microphone
 
-## Width retained from S11
+The 62.5 × 62.5 × 20 mm microphone remains in a rear-loading cradle with 0.6 mm side clearance and 0.5 mm roof clearance. Its centre moves to **Y=20 mm**, behind the speakers and above the Raspberry Pi bay. This avoids increasing the case height enough to stack the microphone above the 102 mm speakers.
 
-The shell, internal side walls and lid/base joint move outward **25 mm on each side** relative to S10. The width remains **247 mm for the base** and **247.5 mm for the lid**. Check that the lid fits the intended print bed before slicing.
+The three sound slots move to **Y=36, 40 and 44 mm**, behind the retained NFC roof outline. Their lengths remain 42, 48 and 42 mm, each 2 mm wide. The cradle crosses the internal front/rear construction boundary and is generated in both halves before joining.
 
-The speaker, microphone, Raspberry Pi mounts and rear port positions remain unchanged. Rear corner fastener axes move outward with the side walls, and the recovered rear profiles are widened without scaling their corner arcs or port shapes.
-
-Approximately **26–27 mm of open internal space on each side** of the centred speaker remains available above the low S12 guide walls for a USB plug and cable. The front aperture and guide walls align the speaker, while double-sided tape provides retention. The actual USB side, connector envelope, cable bend and routing remain unmeasured and need a physical fit check.
-
-## Microphone cradle retained from S10
-
-The microphone slides from the rear toward the front of the lid into a three-sided cradle beneath the roof. Two side ledges support it and a front wall stops insertion; the rear remains open. The nominal microphone envelope is **62.5 × 62.5 × 20 mm**, with **0.6 mm clearance per side** and **0.5 mm roof clearance**, giving a **63.7 × 63.7 × 20.5 mm** internal envelope.
-
-Side and front walls are 2.4 mm thick. The support ledges project 2 mm inward and are 2.4 mm thick. These are short overhangs in the roof-down print orientation; inspect the sliced toolpath and test the actual fit and retention. The three roof sound slots are **42, 48 and 42 mm long**, each 2 mm wide. Connector position, cable bend and acoustic inlet remain unmeasured.
-
-## Speaker fit
-
-The speaker front, aperture, retaining ledge and rear supports are 22 mm forward of their S8 positions. The low side guide walls use their fixed S12 positions instead. The rear wall, Raspberry Pi mounts and rear ports keep their previous coordinates, preserving a flat electronics bay behind the deeper speaker.
-
-The speaker pocket is 63.2 mm deep for the 62 mm body. The speaker is recorded as a plain 186 × 50 mm front and rear cross-section; its rear cross-section is assumed equal to the front and has not been measured. The grille reference and aperture clearance derive from the speaker width and height. The prior EL001 measurements are historical.
-
-S7's central top support, integrated front lip, 0.8 mm front transition and lid/base joint are retained, with the joint extended at the front and widened in S11. The S8 floor closure remains: the opening is filled to Z=2.5 mm while the cable recess above the floor stays open.
+Pi/HAT height, microphone cable routing, speaker cable routing, acoustic performance and NFC use near the relocated slots all need physical verification. The existing central floor cable opening is retained, but its suitability for two speakers is unverified.
 
 ## Rebuild
 
@@ -60,10 +44,10 @@ python3 -m venv .venv
 uv run .venv/bin/python source/build.py
 ```
 
-The build regenerates STEP, print STL and [geometry checks](verification/geometry.json). CadQuery constructs analytic solids from dimensions and line/arc profiles; it does not wrap an STL mesh in STEP. The rear sketch profiles retain the earlier recovered outline and are widened parametrically. They are editable geometric data; some rear dimensions remain directly in `build.py`.
+The build regenerates STEP, print STL and [geometry checks](verification/geometry.json). CadQuery constructs analytic solids from dimensions and line/arc profiles; it does not wrap an STL mesh in STEP. Rear profiles remain parametrically widened without scaling their corner arcs.
 
-Axes: X across the front, negative Y toward the speaker, Z upward from the base underside. Speaker and microphone reference envelopes are used for fit checks and are not exported as printable parts; see the evidence entries in `parameters.json` for the retained modelling assumptions.
+Axes: X across the front, negative Y toward the speakers, Z upward from the base underside. Speaker and microphone reference envelopes are used for fit checks and are not exported as printable parts. Speaker rear cross-sections, corner radii, grille details and connector positions remain modelling assumptions; see `parameters.json`.
 
-The build checks one valid solid per part, STEP round trips, watertight connected print meshes, nominal speaker/lid/base intersections at eight positions including closed, and closed-pose microphone intersections with the lid, base and speaker. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad; only zero-area triangles are removed before checking topology. STEP geometry is authoritative. STEP headers and ordering may differ between runs, so the recorded hashes identify this export rather than promise byte-identical regeneration.
+The build checks one valid solid per printable part, STEP round trips, watertight connected print meshes, two speaker reference solids, expected lid height, complete microphone-cradle coverage and open microphone slots. It also checks speaker/lid/base intersections at eight lid positions and closed-pose microphone intersections with the lid, base and both speakers. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad. STEP geometry is authoritative; recorded hashes identify this export rather than promise byte-identical regeneration.
 
-The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit covering 41 objects and 820 closed-pose pairs plus seven lifted-lid positions. It does **not** cover the S13 shell, replacement speaker or replacement microphone, and it is not reproduced by `build.py`; third-party reference meshes are not bundled. Cable routing, button travel, fastener engagement, support engagement and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S13 physical acceptance.
+The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit. It does **not** cover S14, the speaker pair, relocated microphone or revised clearances, and it is not reproduced by `build.py`. Cable routing, button travel, fastener engagement, speaker insertion, tape retention and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S14 physical acceptance.

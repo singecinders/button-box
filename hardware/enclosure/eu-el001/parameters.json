@@ -1,22 +1,25 @@
 {
-  "revision": "EU S13",
-  "printable_front_transition": true,
+  "revision": "EU S14",
   "units": "mm",
-  "scope": "S12 enclosure with the front extension reduced by 8 mm while preserving the speaker fit and rear electronics datum",
+  "scope": "Compact dual-speaker enclosure for two 86 x 80 x 102 mm speakers with low alignment guides and a rear-mounted microphone cradle",
   "speaker": {
-    "front_width": 186.0,
-    "front_height": 50.0,
-    "rear_width": 186.0,
-    "rear_height": 50.0,
-    "body_depth": 62.0,
+    "centers_x": [
+      -45.0,
+      45.0
+    ],
+    "front_width": 86.0,
+    "front_height": 102.0,
+    "rear_width": 86.0,
+    "rear_height": 102.0,
+    "body_depth": 80.0,
     "grille_projection": 1.5,
     "front_rim_depth": 1.0,
     "corner_radius_trial": 16.0,
-    "front_y": -78.9,
+    "front_y": -96.9,
     "floor_z": 2.5
   },
   "fit": {
-    "pocket_depth": 63.2,
+    "pocket_depth": 81.2,
     "front_clearance": 0.2,
     "top_clearance": 1.4,
     "front_overlap": 1.1,
@@ -28,20 +31,20 @@
     "base_width": 247.0,
     "side_extension": 25.0,
     "lid_extra_each_side": 0.25,
-    "depth": 142.0,
-    "front_extension": 22.0,
-    "height": 82.0,
+    "depth": 160.0,
+    "front_extension": 40.0,
+    "height": 108.4,
     "outer_corner_radius": 8.0,
     "edge_radius": 3.0,
     "seam_z": 15.5,
     "skirt_bottom_z": 7.5,
-    "roof_under_z": 79.5,
+    "roof_under_z": 105.9,
     "crop_rear_y": -8.0,
     "inner_half_width": 121.0,
-    "inner_front_y": -79.9,
+    "inner_front_y": -97.9,
     "joint_front_radius": 4.0,
     "joint_corner_x": 117.0,
-    "joint_corner_y": -75.5,
+    "joint_corner_y": -93.5,
     "legacy_side_front_x": 119.951,
     "legacy_side_transition_y": -16.2113,
     "legacy_side_rear_x": 119.0
@@ -65,11 +68,7 @@
       -82.9,
       -28.9
     ],
-    "ledge_half_width": 15.0,
-    "ledge_front_y": -81.0,
-    "ledge_rear_y": -69.0,
-    "ledge_thickness": 3.0,
-    "ledge_ramp_height": 12.0,
+    "divider_thickness": 2.0,
     "cable_slot_x": [
       -7.5,
       6.5
@@ -81,7 +80,7 @@
     "depth": 62.5,
     "height": 20.0,
     "center_x": 53.75,
-    "center_y": -43.5,
+    "center_y": 20.0,
     "side_clearance": 0.6,
     "top_clearance": 0.5,
     "wall_thickness": 2.4,
@@ -89,9 +88,9 @@
     "support_thickness": 2.4,
     "slot_center_x": 53.75,
     "slot_y": [
-      -47.5,
-      -43.5,
-      -39.5
+      36.0,
+      40.0,
+      44.0
     ],
     "slot_lengths": [
       42.0,
@@ -108,13 +107,12 @@
       "lid": 196.0
     },
     "unresolved": [
-      "Replacement speaker is a plain box measured externally at 186 x 50 x 62 mm body only; rear 186 x 50 cross-section assumed equal to the front and not measured.",
-      "Corner radius, grille projection and rim behaviour of the replacement speaker are unmeasured; the EL001 R16 trial and 1.5 mm grille projection are retained modelling assumptions.",
-      "S13 reduces the S9 front extension from 30 to 22 mm and moves the speaker-facing features 8 mm toward the rear electronics; the rear Pi mounts and ports retain their reviewed coordinates. The two S12 side guide walls retain their original Y datum and are clipped only by the shallower outer front; rear supports move with the speaker to avoid interference. The shortened shell, speaker fit, guide engagement, reduced rear-support approach and remaining electronics clearance need physical verification.",
-      "The replacement microphone is treated as a plain 62.5 x 62.5 x 20 mm box; connector position, cable bend, acoustic inlet and actual corner shape are unmeasured. The S10 cradle has 0.6 mm side clearance, 0.5 mm top clearance and an open rear for insertion; fit, retention and short-ledge printing need physical verification.",
-      "S11 opens approximately 26-27 mm of internal space on each side of the centred speaker for its side USB connection; the actual USB side, plug envelope, cable bend and routing are unmeasured. S12 replaces the four shaped saddles with two low straight side walls, each with 1.0 mm nominal speaker clearance for alignment and double-sided tape; tape provides the main retention and actual tape thickness needs physical verification.",
-      "Cable envelope and bend remain unmeasured.",
-      "Exterior lid width compensation is retained from V7, not applied to the pocket."
+      "Both replacement speakers are treated as plain 86 x 102 x 80 mm boxes; rear cross-sections, corner radii, grille details and actual connector positions are unmeasured.",
+      "The pair uses centres X -45 and +45 mm with 1.0 mm nominal guide clearance and a 2.0 mm low central divider. Double-sided tape provides the main retention; tape thickness, speaker insertion and guide engagement need physical verification.",
+      "S14 increases shell depth to 160 mm and height to 108.4 mm. The microphone moves above the rear Pi bay to Y 20 mm to avoid the taller speakers; Pi/HAT height, cable routing, acoustic performance and NFC use near the relocated rear slots need physical verification.",
+      "The former central upper speaker ledge/ramp and printable front transition are removed for the compact tall-speaker layout. Roof clearance is 1.4 mm above the nominal speaker envelopes.",
+      "Cable envelopes and bends remain unmeasured; the existing central floor cable opening is retained but its suitability for two speakers is unverified.",
+      "Exterior lid width compensation is retained from V7, not applied to the speaker pockets."
     ]
   },
   "close_floor_opening": true

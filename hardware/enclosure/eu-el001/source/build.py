@@ -1,4 +1,4 @@
-"""EU S13 enclosure: compact speaker depth, USB bays and microphone cradle."""
+"""EU S14 enclosure: dual tall speakers and a rear microphone cradle."""
 
 from pathlib import Path
 import json
@@ -79,7 +79,8 @@ def rear():
         .translate((0, -H.get("front_extension", 0) / 2, 0))
     )
     x_clip = H["base_width"] / 2 + 11.5
-    crop = f.box([-x_clip, H["crop_rear_y"], -1], [x_clip, 65, 90])
+    z_clip = H["height"] + 8
+    crop = f.box([-x_clip, H["crop_rear_y"], -1], [x_clip, 65, z_clip])
     base = f.fuse(
         outer.intersect(crop).intersect(f.box([-x_clip, -65, 0], [x_clip, 65, 2.5])),
         extrude("base-wall", 2.5, 15.5),
@@ -87,8 +88,10 @@ def rear():
     )
     lid = f.fuse(
         extrude("lid-lower", 15.5, 20.5),
-        extrude("lid-wall", 20.5, 79.5),
-        outer.intersect(crop).intersect(f.box([-x_clip, -65, 79.5], [x_clip, 65, 83])),
+        extrude("lid-wall", 20.5, H["roof_under_z"]),
+        outer.intersect(crop).intersect(
+            f.box([-x_clip, -65, H["roof_under_z"]], [x_clip, 65, H["height"] + 1])
+        ),
     )
     base = base.intersect(outer)
     lid = lid.intersect(outer)
@@ -128,9 +131,10 @@ def rear():
     )
     lid = lid.cut(power, auxiliary, blind)
     lid = lid.cut(
-        f.cylinder(-43, 0, 79.49, 83, 43.5), f.cylinder(-43, 43.5, 79.49, 83, 3)
+        f.cylinder(-43, 0, H["roof_under_z"] - 0.01, H["height"] + 1, 43.5),
+        f.cylinder(-43, 43.5, H["roof_under_z"] - 0.01, H["height"] + 1, 3),
     )
-    groove_path = f.rounded_wire(54.5, 70, 4.75).translate((52.75, -3.25, 82))
+    groove_path = f.rounded_wire(54.5, 70, 4.75).translate((52.75, -3.25, H["height"]))
     edge = groove_path.Edges()[0]
     groove = cq.Solid.sweep(
         cq.Wire.makeCircle(0.25, edge.startPoint(), edge.tangentAt(0)),
@@ -145,6 +149,9 @@ def rear():
         f.scale(outer, x=1 - 0.02 / half_width)
     )
     lid = f.fuse(lid, skin)
+    lid = f.add_microphone(lid)
+    # The relocated cradle crosses the module split; retain only the rear share.
+    lid = lid.intersect(crop)
     return base.clean(), lid.clean()
 
 
@@ -211,10 +218,13 @@ def build_parts():
 
 def main():
     parts = build_parts()
+    speaker_count = len(parts["speaker"].Solids())
+    assert speaker_count == len(P["speaker"]["centers_x"]), speaker_count
     report = {
         "revision": P["revision"],
         "units": "mm",
         "engraving": False,
+        "speaker_count": speaker_count,
         "parts": {},
         "intersections_mm3": {},
     }
@@ -222,8 +232,9 @@ def main():
         report["parts"][role] = export(role, parts[role])
         printable = parts[role]
         if role == "lid":
+            assert abs(report["parts"][role]["bounds_mm"][1][2] - H["height"]) < 0.001
             printable = printable.rotate((0, 0, 0), (1, 0, 0), 180).translate(
-                (0, 0, 82)
+                (0, 0, H["height"])
             )
         report["parts"][role + "-print"] = export(role + "-print", printable)
     for lift in [0, 0.5, 2, 5, 10, 20, 40, 80]:
@@ -238,6 +249,16 @@ def main():
         report["intersections_mm3"][f"microphone/{role}"] = max(
             0, volume(parts["microphone"].intersect(parts[role]))
         )
+    for index, slot in enumerate(f.microphone_slots(), 1):
+        report["intersections_mm3"][f"microphone_slot_{index}/lid"] = max(
+            0, volume(parts["lid"].intersect(slot))
+        )
+    cradle = f.microphone_cradle()
+    cradle_volume = volume(cradle)
+    report["microphone_cradle_coverage"] = volume(
+        parts["lid"].intersect(cradle)
+    ) / cradle_volume
+    assert report["microphone_cradle_coverage"] > 0.999
     assert all(v < 0.005 for v in report["intersections_mm3"].values()), (
         "Inspect interference"
     )
