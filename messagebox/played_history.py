@@ -216,6 +216,13 @@ def archive_played_file(
             document.update(metadata)
         history_name = document.pop("replay_history_file", source_name)
         name = _safe_name(history_name)
+        if document.get("protocol") == "p2p-v1":
+            # A receiver may have crashed after publishing the WAV but before
+            # its dedupe tombstone. Preserve retry idempotence before any
+            # played-history move or retention prune can remove the proof.
+            from messagebox.peer_inbox import mark_played
+
+            mark_played(queue, document, name)
         destination = directory / name
         destination_metadata = Path(f"{destination}.json")
         document.setdefault("version", 1)

@@ -247,3 +247,20 @@ def validate_acceptance(document, metadata):
     if not isinstance(document, dict) or document != acceptance(metadata):
         raise ProtocolError("invalid_acknowledgement")
     return document
+
+
+def receipt_acceptance(receipt):
+    receipt = validate_receipt(receipt)
+    return {
+        "version": PROTOCOL_VERSION,
+        "status": "accepted",
+        "pair_id": receipt["pair_id"],
+        "message_id": receipt["message_id"],
+    }
+
+
+def validate_receipt_acceptance(document, receipt):
+    receipt = validate_receipt(receipt)
+    if not isinstance(document, dict) or document != receipt_acceptance(receipt):
+        raise ProtocolError("invalid_acknowledgement")
+    return document

@@ -100,6 +100,18 @@ duplicate returns the original success ACK without creating another message.
 The same key with different metadata or audio is rejected. Peer-supplied IDs
 are hashed before use in local filenames.
 
+Inbox records move through `receiving`, `committed`, and `published`. Only a
+`published` record is a generation-lifetime tombstone that can ACK after played
+media has been pruned. A `committed` record still requires durable media
+publication. Played-history archiving finalizes a crash-interrupted record
+before it can move or prune the corresponding media. Validated WAV contents and
+their parent directories are fsynced before the published record and ACK.
+
+Ogg demuxing is forced with file-only ffmpeg protocols; playlist-driven network
+access and alternate containers are rejected. Capacity reservation and final
+publication are serialized across message IDs, and staged bytes count toward
+the queue limit.
+
 A successful response is HTTP 200 with `status: "accepted"`, the pair ID,
 message ID, and audio digest. Authentication/validation failures are 4xx and
 are permanent. A transient local failure is 5xx and may be retried with the
@@ -131,9 +143,12 @@ or storage failure as retryable. It never acknowledges disk-full or partial
 writes. Identical concurrent requests are serialized by a filesystem lock.
 
 Played receipts have their own durable outbound jobs. They are retried while
-the origin is offline and deduplicated on ingestion. As with other audible
-announcements, a power cut after sound output but before local completion can
-repeat an announcement; exactly-once audio output is not claimed.
+the origin is offline and deduplicated on ingestion. Direction and local
+played-receipt correlation are validated and persisted before the voice network
+send, so even a receipt arriving before the voice ACK has a valid tracked
+original. As with other audible announcements, a power cut after sound output
+but before local completion can repeat an announcement; exactly-once audio
+output is not claimed.
 
 Deduplication records contain hashes and IDs, not audio. They are retained for
 the life of a pairing generation. Starting a new generation creates a new
