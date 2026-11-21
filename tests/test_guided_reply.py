@@ -19,8 +19,34 @@ from messagebox.guided_reply import (
     raw_pcm_to_trimmed_wav,
     recover_inflight_files,
     release_inbox_file,
-    voice_send_command,
 )
+
+
+LOCAL_DEVICE = "11" * 16
+PEER_DEVICE = "22" * 16
+OTHER_DEVICE = "33" * 16
+PAIR_ID = "44" * 16
+MESSAGE_ID = "55" * 16
+CONFIGURATION = {
+    "version": 1,
+    "revision": 1,
+    "pair_id": PAIR_ID,
+    "local_device": LOCAL_DEVICE,
+    "peer_device": PEER_DEVICE,
+    "local_node": {"id": "node-local", "address": "100.64.0.1"},
+    "peer_node": {"id": "node-peer", "address": "100.64.0.2"},
+    "peer_label": "Peer",
+    "secret": "66" * 32,
+    "paired_at": 1,
+}
+
+
+class StaticPeers:
+    def load(self):
+        return CONFIGURATION
+
+
+STATIC_PEERS = StaticPeers()
 
 
 def pcm_frame(level, samples=320):
@@ -127,61 +153,75 @@ class OutboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.wav"
             write_wav(source)
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             first = store.approve(
                 str(source),
-                "exact-origin@s.whatsapp.net",
+                PEER_DEVICE,
                 "reply",
                 0.25,
-                message_id="stable-id",
+                message_id=MESSAGE_ID,
             )
             second = store.approve(
                 str(source),
-                "exact-origin@s.whatsapp.net",
+                PEER_DEVICE,
                 "reply",
                 0.25,
-                message_id="stable-id",
+                message_id=MESSAGE_ID,
             )
             self.assertEqual(first.path, second.path)
             self.assertEqual(len(store.jobs()), 1)
-            self.assertEqual(store.jobs()[0].recipient, "exact-origin@s.whatsapp.net")
+            self.assertEqual(store.jobs()[0].recipient, PEER_DEVICE)
             with self.assertRaises(ValueError):
                 store.approve(
                     str(source),
-                    "wrong-recipient@g.us",
+                    OTHER_DEVICE,
                     "reply",
                     0.25,
-                    message_id="stable-id",
+                    message_id=MESSAGE_ID,
                 )
 
-    def test_send_command_uses_bound_recipient_without_fallback(self):
-        command = voice_send_command(
-            "/usr/local/bin/wacli",
-            "/tmp/message.ogg",
-            "exact-origin@s.whatsapp.net",
-            "60s",
-        )
-        self.assertEqual(command[command.index("--to") + 1], "exact-origin@s.whatsapp.net")
-        self.assertNotIn("configured-family-group@g.us", command)
-        with self.assertRaises(ValueError):
-            voice_send_command("wacli", "/tmp/message.ogg", "", "60s")
-
-    def test_restart_removes_unapproved_and_quarantines_ambiguous_send(self):
+    def test_approval_requires_the_exact_current_pair_and_content(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.wav"
             write_wav(source)
-            store = OutboxStore(str(Path(directory) / "outbox"))
-            pending = store.approve(str(source), "family@g.us", "standalone", 0.25)
-            sending = store.approve(str(source), "person@s.whatsapp.net", "reply", 0.25)
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
+            with self.assertRaises(ValueError):
+                store.approve(str(source), OTHER_DEVICE, "standalone", 0.25)
+            job = store.approve(str(source), PEER_DEVICE, "standalone", 0.25)
+            changed_pair = dict(CONFIGURATION, pair_id=OTHER_DEVICE)
+            with self.assertRaises(ValueError):
+                store.approve(
+                    str(source),
+                    PEER_DEVICE,
+                    "standalone",
+                    0.25,
+                    message_id=job.message_id,
+                    configuration=changed_pair,
+                )
+            self.assertEqual(job.pair_id, PAIR_ID)
+            self.assertEqual(job.origin_device, LOCAL_DEVICE)
+            source.write_bytes(b"different-audio")
+            with self.assertRaises(ValueError):
+                store.approve(
+                    str(source), PEER_DEVICE, "standalone", 0.25, message_id=job.message_id
+                )
+
+    def test_restart_removes_unapproved_and_retries_same_message_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.wav"
+            write_wav(source)
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
+            pending = store.approve(str(source), PEER_DEVICE, "standalone", 0.25)
+            sending = store.approve(str(source), PEER_DEVICE, "reply", 0.25)
             store.set_state(sending, "sending")
             staging = Path(store.root) / ".abandoned.tmp"
             staging.mkdir()
             (staging / "audio.wav").write_bytes(b"partial")
-            uncertain = store.recover_startup()
-            self.assertEqual(uncertain, [sending.message_id])
+            recovered = store.recover_startup()
+            self.assertEqual(recovered, [sending.message_id])
             self.assertFalse(staging.exists())
             self.assertEqual(store.load(pending.path).state, "pending")
-            self.assertEqual(store.load(sending.path).state, "uncertain")
+            self.assertEqual(store.load(sending.path).state, "pending")
 
 
 class InboxRestartTests(unittest.TestCase):
@@ -191,14 +231,14 @@ class InboxRestartTests(unittest.TestCase):
             wav = queue / "0001-message.wav"
             meta = Path(str(wav) + ".json")
             write_wav(wav)
-            meta.write_text(json.dumps({"chat": "origin@g.us"}), encoding="utf-8")
+            meta.write_text(json.dumps({"chat": PEER_DEVICE}), encoding="utf-8")
             claimed = claim_inbox_file(directory, wav.name)
             self.assertFalse(wav.exists())
             self.assertTrue(claimed.exists())
             recovered = recover_inflight_files(directory)
             self.assertEqual(recovered, [wav.name])
             self.assertTrue(wav.exists())
-            self.assertEqual(json.loads(meta.read_text())["chat"], "origin@g.us")
+            self.assertEqual(json.loads(meta.read_text())["chat"], PEER_DEVICE)
 
     def test_release_and_finish_are_scoped_to_claimed_message(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -259,13 +299,13 @@ class SessionTests(unittest.TestCase):
             with self.subTest(flow=flow), tempfile.TemporaryDirectory() as directory:
                 paths = self._paths(directory)
                 io = FakeIO([RecordingResult(paths["reply"], .25, True)], approve_review=True)
-                store = OutboxStore(str(Path(directory) / "outbox"))
+                store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
                 events = []
                 session = GuidedSession(io, store, lambda kind, **data: events.append(kind))
-                result = session.run(recipient="origin@g.us", flow_kind=flow, countdown_path=paths["standalone"], send_prompt_path=paths["send"], delete_warning_path=paths["warning"], not_sent_path=paths["not-sent"], incoming_path=paths["incoming"] if flow == "reply" else None)
+                result = session.run(recipient=PEER_DEVICE, flow_kind=flow, countdown_path=paths["standalone"], send_prompt_path=paths["send"], delete_warning_path=paths["warning"], not_sent_path=paths["not-sent"], incoming_path=paths["incoming"] if flow == "reply" else None)
                 self.assertEqual(result, "approved")
                 self.assertEqual(len(store.jobs()), 1)
-                self.assertEqual(store.jobs()[0].recipient, "origin@g.us")
+                self.assertEqual(store.jobs()[0].recipient, PEER_DEVICE)
                 self.assertEqual(events.count("guided_approved"), 1)
                 self.assertNotIn(("ordinary", "send.wav"), io.calls)
                 self.assertFalse(any(c[0] in ("wait", "warning") for c in io.calls))
@@ -289,19 +329,21 @@ class SessionTests(unittest.TestCase):
                 approve_warning=True,
             )
             events = []
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             session = GuidedSession(io, store, lambda kind, **data: events.append((kind, data)))
             result = session.run(
-                recipient="origin@g.us",
+                recipient=PEER_DEVICE,
                 flow_kind="reply",
                 countdown_path=paths["reply"],
                 send_prompt_path=paths["send"],
                 delete_warning_path=paths["warning"],
                 not_sent_path=paths["not-sent"],
                 incoming_path=paths["incoming"],
+                reply_to=MESSAGE_ID,
             )
             self.assertEqual(result, "approved")
-            self.assertEqual(store.jobs()[0].recipient, "origin@g.us")
+            self.assertEqual(store.jobs()[0].recipient, PEER_DEVICE)
+            self.assertEqual(store.jobs()[0].reply_to, MESSAGE_ID)
             self.assertEqual(io.calls[0], ("ordinary", "incoming.wav"))
             self.assertEqual(io.calls[-1], ("delete", "reply.wav"))
 
@@ -310,12 +352,12 @@ class SessionTests(unittest.TestCase):
             paths = self._paths(directory)
             io = FakeIO([])
             events = []
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             session = GuidedSession(
                 io, store, lambda kind, **data: events.append((kind, data))
             )
             result = session.run(
-                recipient="origin@g.us",
+                recipient=PEER_DEVICE,
                 flow_kind="reply",
                 countdown_path=paths["reply"],
                 send_prompt_path=paths["send"],
@@ -340,10 +382,10 @@ class SessionTests(unittest.TestCase):
                 approve_initial=False,
                 approve_warning=False,
             )
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             session = GuidedSession(io, store, lambda *args, **kwargs: None)
             common = dict(
-                recipient="family@g.us",
+                recipient=PEER_DEVICE,
                 countdown_path=paths["standalone"],
                 send_prompt_path=paths["send"],
                 delete_warning_path=paths["warning"],
@@ -354,14 +396,41 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(session.run(flow_kind="standalone", **common), "approved")
             self.assertEqual(len(store.jobs()), 1)
 
+    def test_approval_proof_failure_is_unsendable_and_quarantined_on_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._paths(directory)
+            io = FakeIO([RecordingResult(paths["reply"], 0.25, True)], approve_review=True)
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
+            def fail_approval(kind, **_data):
+                if kind == "guided_approved":
+                    raise OSError("proof failed")
+
+            session = GuidedSession(io, store, fail_approval)
+            with self.assertRaises(OSError):
+                session.run(
+                    recipient=PEER_DEVICE,
+                    flow_kind="reply",
+                    countdown_path=paths["reply"],
+                    send_prompt_path=paths["send"],
+                    delete_warning_path=paths["warning"],
+                    not_sent_path=paths["not-sent"],
+                    incoming_path=paths["incoming"],
+                )
+            self.assertEqual(store.jobs(), [])
+            approving = store.jobs(states=("approving",))
+            self.assertEqual(len(approving), 1)
+            store.recover_startup()
+            self.assertEqual(store.load(approving[0].path).state, "failed")
+            self.assertEqual(store.jobs(), [])
+
     def test_empty_recording_returns_without_review_or_outbox(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = self._paths(directory)
             io = FakeIO([RecordingResult(None, 20.0, False)])
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             session = GuidedSession(io, store, lambda *args, **kwargs: None)
             result = session.run(
-                recipient="family@g.us",
+                recipient=PEER_DEVICE,
                 flow_kind="standalone",
                 countdown_path=paths["standalone"],
                 send_prompt_path=paths["send"],
@@ -379,13 +448,13 @@ class SessionTests(unittest.TestCase):
                 [RecordingResult(paths["standalone"], 0.25, True)],
                 approve_initial=True,
             )
-            store = OutboxStore(str(Path(directory) / "outbox"))
+            store = OutboxStore(str(Path(directory) / "outbox"), peer_store=STATIC_PEERS)
             events = []
             session = GuidedSession(
                 io, store, lambda kind, **data: events.append((kind, data))
             )
             session.run(
-                recipient="family@g.us",
+                recipient=PEER_DEVICE,
                 flow_kind="standalone",
                 countdown_path=paths["standalone"],
                 send_prompt_path=paths["send"],

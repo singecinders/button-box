@@ -1,6 +1,7 @@
 import json
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -102,6 +103,33 @@ class PeerConfigTests(unittest.TestCase):
                 store.load()
             with self.assertRaises(PeerConfigError):
                 store.create(configuration())
+
+    def test_load_uses_shared_read_only_lock_without_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state" / "peer.json"
+            store = PeerStore(path)
+            store.create(configuration())
+            lock = store.lock_path
+            path.chmod(0o400)
+            lock.chmod(0o400)
+            path.parent.chmod(0o500)
+            try:
+                self.assertEqual(store.load()["pair_id"], PAIR_ID)
+            finally:
+                path.parent.chmod(0o700)
+
+    def test_read_lock_blocks_unpair_until_transaction_finishes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = PeerStore(Path(directory) / "peer.json")
+            store.create(configuration())
+            with store.read_lock():
+                thread = threading.Thread(target=store.clear, kwargs={"expected_pair_id": PAIR_ID})
+                thread.start()
+                thread.join(timeout=0.1)
+                self.assertTrue(thread.is_alive())
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNone(store.load())
 
     def test_new_configuration_generates_independent_credentials(self):
         first = new_configuration(

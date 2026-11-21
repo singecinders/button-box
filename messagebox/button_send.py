@@ -29,22 +29,15 @@ from messagebox.guided_reply import (
     recover_inflight_files,
     release_inbox_file,
     should_ring_after_unsent_session,
-    voice_send_command,
 )
-from messagebox.played_history import archive_played_file, recent_reply_recipient
-from messagebox.listened_receipts import AnnouncementGate, ReceiptStore, parse_wacli_send_id
-from messagebox.contacts import ContactError, ContactStore
-from messagebox.nfc_state import AnnouncementStore, NfcError, active_selection, claim_selection
+from messagebox.peer_client import PeerClient
+from messagebox.peer_config import PEER_FILE, PeerConfigError, PeerStore
+from messagebox.peer_receipts import AnnouncementGate, PeerReceiptStore, ReceiptOutbox
+from messagebox.peer_sender import PeerJobSender, send_receipt_job
+from messagebox.played_history import archive_played_file
 from messagebox.runtime_paths import APP_DIR, OUTBOX_DIR as DEFAULT_OUTBOX_DIR
 from messagebox.runtime_paths import QUEUE_DIR as DEFAULT_QUEUE_DIR
-from messagebox.runtime_paths import (
-    CONTACTS_FILE,
-    NFC_ANNOUNCEMENT_FILE,
-    NFC_HEALTH_FILE,
-    NFC_SELECTION_FILE,
-    RUNTIME_DIR,
-    STATE_DIR as DEFAULT_STATE_DIR,
-)
+from messagebox.runtime_paths import RUNTIME_DIR, STATE_DIR as DEFAULT_STATE_DIR
 from messagebox.settings import SettingsReader, ringtone_path
 
 
@@ -54,16 +47,13 @@ SPEAKER_CARD = os.environ.get("MSGBOX_SPEAKER_CARD", "Device")
 SPEAKER_CONTROL = os.environ.get("MSGBOX_SPEAKER_CONTROL", "PCM")
 BUTTON_PIN = int(os.environ.get("MSGBOX_BUTTON_PIN", "17"))
 LED_PIN = int(os.environ.get("MSGBOX_LED_PIN", "26"))
-# Sync owns the store continuously. An immediate lock failure lets wacli
-# delegate supported sends to its active sync connection without delaying them.
-SEND_LOCK_WAIT = "0s"
-WACLI_BIN = "/usr/local/bin/wacli"
 QUEUE_DIR = str(DEFAULT_QUEUE_DIR)
 OUTBOX_DIR = str(DEFAULT_OUTBOX_DIR)
 STATE_DIR = str(DEFAULT_STATE_DIR)
 TEMP_DIR = os.path.join(str(RUNTIME_DIR), "guided-reply-tmp")
 EVENTS_FILE = os.path.join(STATE_DIR, "events.jsonl")
-LISTENED_DIR = os.path.join(STATE_DIR, "listened-receipts")
+LISTENED_DIR = os.path.join(STATE_DIR, "peer-listened-receipts")
+RECEIPT_OUTBOX_DIR = os.path.join(STATE_DIR, "peer-receipt-outbox")
 LISTENED_FALLBACK_WAV = os.environ.get(
     "MSGBOX_LISTENED_FALLBACK_WAV",
     str(APP_DIR / "sounds" / "listen-receipts" / "someone-listened.wav"),
@@ -74,15 +64,6 @@ send_success_notices = queue.SimpleQueue()
 LISTENED_POLL_S = float(os.environ.get("MSGBOX_LISTENED_POLL_S", "0.2"))
 LISTENED_RETRY_S = float(os.environ.get("MSGBOX_LISTENED_RETRY_S", "30"))
 RING_REQUEST_FILE = str(RUNTIME_DIR / "ring-request")
-NFC_SELECTION_TTL_S = float(os.environ.get("MSGBOX_NFC_SELECTION_TTL_S", "30"))
-NFC_ANNOUNCEMENT_POLL_S = float(
-    os.environ.get("MSGBOX_NFC_ANNOUNCEMENT_POLL_S", "0.1")
-)
-NFC_HEALTH_MAX_AGE_S = float(os.environ.get("MSGBOX_NFC_HEALTH_MAX_AGE_S", "5"))
-PLACE_TOKEN_WAV = os.environ.get(
-    "MSGBOX_PLACE_TOKEN_WAV",
-    str(APP_DIR / "sounds" / "nfc" / "place-token.wav"),
-)
 GUIDED_SILENCE_SECONDS = float(os.environ.get("MSGBOX_GUIDED_SILENCE_SECONDS", "20"))
 PROMPT_DIR = Path(
     os.environ.get(
@@ -117,13 +98,11 @@ SETTLE_OPEN_S = 0.5
 CONFIRM_PRESS_S = 0.08
 CONFIRM_RELEASE_S = 0.2
 LED_REFRESH_S = 0.5
-SEND_FAIL_BEEP_AT = 3
 BEEPS = {
     # The press acknowledgement must survive room noise and the start of the
     # following prompt. The old 70 ms tone at ffmpeg's default level was not
     # audible in a real-box acoustic test.
     "press": (str(RUNTIME_DIR / "beep-press.wav"), "880", "0.40", "12"),
-    "nfc": (str(RUNTIME_DIR / "beep-nfc.wav"), "880", "0.40", "12"),
     "ready": (str(RUNTIME_DIR / "beep-ready.wav"), "1320", "0.24", "8"),
     "fail": (str(RUNTIME_DIR / "beep-fail.wav"), "220", "0.6", "0"),
 }
@@ -133,16 +112,37 @@ def log(msg):
     print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
 
 
+_EVENT_LOCK = threading.Lock()
+
+
+def _append_event(event_type, fields, *, durable):
+    fields["type"] = event_type
+    fields["ts"] = time.time()
+    encoded = (json.dumps(fields, sort_keys=True) + "\n").encode("utf-8")
+    os.makedirs(os.path.dirname(EVENTS_FILE), exist_ok=True)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with _EVENT_LOCK:
+        descriptor = os.open(EVENTS_FILE, flags, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            os.write(descriptor, encoded)
+            if durable:
+                os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 def log_event(event_type, **fields):
-    """Append content-free operational events; audio is never inspected/logged."""
+    """Append best-effort operational events without exposing private errors."""
     try:
-        fields["type"] = event_type
-        fields["ts"] = time.time()
-        os.makedirs(os.path.dirname(EVENTS_FILE), exist_ok=True)
-        with open(EVENTS_FILE, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(fields, sort_keys=True) + "\n")
-    except Exception as exc:
-        log(f"event log error: {exc}")
+        _append_event(event_type, fields, durable=False)
+    except Exception:
+        log("event log unavailable")
+
+
+def log_proof_event(event_type, **fields):
+    """Persist a voice-proof transition or make its caller retry safely."""
+    _append_event(event_type, fields, durable=True)
 
 
 def quiet_hours(settings=None, now=None):
@@ -245,20 +245,14 @@ def queued():
         return []
 
 
-def legacy_outbox_files():
-    try:
-        return sorted(name for name in os.listdir(OUTBOX_DIR) if name.endswith(".wav"))
-    except FileNotFoundError:
-        return []
-
-
 _recording = False
 _guided_active = False
 outbox_store = None
 receipt_store = None
+receipt_outbox = None
+job_sender = None
+peer_client = None
 announcement_gate = AnnouncementGate(LISTENED_POLL_S, LISTENED_RETRY_S)
-nfc_announcement_store = AnnouncementStore(NFC_ANNOUNCEMENT_FILE)
-_last_nfc_announcement_poll = 0.0
 settings_reader = SettingsReader()
 
 
@@ -266,139 +260,36 @@ def caregiver_settings():
     return settings_reader.snapshot()
 
 
-def current_recipient_context(*, claim=False):
-    """Resolve standalone routing from an authoritative contacts snapshot."""
+def current_peer_configuration():
     try:
-        document = ContactStore(CONTACTS_FILE).load()
-        contacts = document["contacts"]
-        has_cards = any(contact["card_uids"] for contact in contacts.values())
-        if has_cards:
-            try:
-                if time.time() - os.stat(NFC_HEALTH_FILE).st_mtime > NFC_HEALTH_MAX_AGE_S:
-                    log("recipient unavailable: NFC reader health is stale")
-                    return None
-            except OSError:
-                log("recipient unavailable: NFC reader health is unavailable")
-                return None
-            resolver = claim_selection if claim else active_selection
-            selection_existed = Path(NFC_SELECTION_FILE).exists()
-            context = resolver(
-                CONTACTS_FILE,
-                NFC_SELECTION_FILE,
-                max_age=NFC_SELECTION_TTL_S,
-            )
-            if context is not None:
-                return {
-                    "contact": context["contact"],
-                    "uid": context["uid"],
-                    "via_card": True,
-                }
-            if selection_existed:
-                log("recipient unavailable: stale card selection")
-                return None
-            if nfc_announcement_store.pending_action() in {"unknown", "invalid"}:
-                log("recipient unavailable: unrecognized card presentation")
-                return None
-        default_recipient = document["default_recipient"]
-        if default_recipient is None:
-            log("recipient unavailable: no default configured")
-            return None
-        contact = contacts.get(default_recipient)
-        if contact is None:
-            log("recipient unavailable: default is invalid")
-            return None
-        return {
-            "contact": {"jid": default_recipient, **contact},
-            "via_card": False,
-        }
-    except (ContactError, NfcError, OSError) as exc:
-        log(f"contact routing unavailable: {exc}")
+        return PeerStore(PEER_FILE).load()
+    except (PeerConfigError, OSError):
         return None
 
 
-def claim_fresh_card_intent():
-    """Claim a fresh card selection before choosing inbound playback.
-
-    The state distinguishes no scan, an already-stale scan, a claimed valid
-    scan, and a valid scan that became invalid during the claim. Callers use
-    that distinction to preserve normal playback while failing closed for
-    outbound routing and claim races.
-    """
-    if not Path(NFC_SELECTION_FILE).exists():
-        return "none", None
-    pending = current_recipient_context(claim=False)
-    if pending is None or not pending["via_card"]:
-        # Consume stale state so it cannot keep blocking later interactions.
-        current_recipient_context(claim=True)
-        return "stale", None
-    claimed = current_recipient_context(claim=True)
-    if claimed is None or not claimed["via_card"]:
-        log_event("nfc_selection_expired")
-        return "expired", None
-    return "claimed", claimed
-
-
-def nfc_idle_routing_is_safe(contacts):
-    """Reject recent/default routing while fitted NFC state is unsafe."""
-    if not any(contact["card_uids"] for contact in contacts.values()):
-        return True
-    try:
-        if time.time() - os.stat(NFC_HEALTH_FILE).st_mtime > NFC_HEALTH_MAX_AGE_S:
-            log("recipient unavailable: NFC reader health is stale")
-            return False
-    except OSError:
-        log("recipient unavailable: NFC reader health is unavailable")
-        return False
-    if nfc_announcement_store.pending_action() in {"unknown", "invalid"}:
-        log("recipient unavailable: unrecognized card presentation")
-        return False
-    return True
+def current_recipient_context(*, claim=False):
+    """Return the sole peer snapshot; there is deliberately no fallback."""
+    configuration = current_peer_configuration()
+    if configuration is None:
+        return None
+    return {
+        "contact": {
+            "jid": configuration["peer_device"],
+            "label": configuration["peer_label"],
+        },
+        "via_card": False,
+        "configuration": configuration,
+    }
 
 
 def recording_recipient_context():
-    """Prefer the exact recently played sender, then the configured default."""
-    try:
-        document = ContactStore(CONTACTS_FILE).load()
-    except (ContactError, OSError):
-        return None
-    contacts = document["contacts"]
-    # A presentation that arrives after the initial press check still owns the
-    # interaction. Invalid or unsafe card state must never fall through to a
-    # recent sender.
-    if Path(NFC_SELECTION_FILE).exists():
-        return current_recipient_context(claim=True)
-    if not nfc_idle_routing_is_safe(contacts):
-        return None
-
-    route_state, recipient = recent_reply_recipient(QUEUE_DIR, contacts)
-    if Path(NFC_SELECTION_FILE).exists():
-        return current_recipient_context(claim=True)
-    if not nfc_idle_routing_is_safe(contacts):
-        return None
-    if route_state == "route":
-        return {
-            "contact": {"jid": recipient, **contacts[recipient]},
-            "via_card": False,
-            "via_recent_reply": True,
-        }
-    if route_state == "blocked":
-        log("recipient unavailable: recent reply route is no longer valid")
-        return None
     return current_recipient_context(claim=True)
 
 
 def routing_mode():
-    """Describe startup routing without exposing a contact JID."""
-    try:
-        document = ContactStore(CONTACTS_FILE).load()
-    except (ContactError, OSError) as exc:
-        log(f"contact routing unavailable: {exc}")
+    if current_peer_configuration() is None:
         return "unavailable"
-    if not document["contacts"]:
-        return "no_contacts"
-    if document["default_recipient"] is None:
-        return "no_default"
-    return "default_recipient"
+    return "peer"
 
 
 def wait_for_hold_intent(
@@ -434,337 +325,64 @@ def acknowledge_and_classify_legacy_press(pressed_at=None):
     )
 
 
-def prompt_for_token():
-    """Refuse outbound recording without leaking the previous selection."""
-    log_event("nfc_token_required")
-    if os.path.isfile(PLACE_TOKEN_WAV):
-        subprocess.run(["aplay", "-q", "-D", SPK_DEV, PLACE_TOKEN_WAV], check=False)
-    else:
-        log(f"place-token prompt missing: {PLACE_TOKEN_WAV}")
-        beep("fail")
-
-
 def block_unavailable_recipient():
-    """Give safe feedback without treating an unconfigured box as card-ready."""
-    mode = routing_mode()
-    log_event("recipient_required", routing_mode=mode)
-    if mode in {"card_selection", "default_recipient"}:
-        if play_pending_nfc_announcement(force=True) != "unknown":
-            if mode == "card_selection":
-                prompt_for_token()
-            else:
-                beep("fail")
-    else:
-        beep("fail")
+    log_event("peer_required", routing_mode=routing_mode())
+    beep("fail")
 
 
-def _play_nfc_prompt(uid, action, card_clip):
-    beeped = False
-    if caregiver_settings()["nfc_confirmation_beep"]:
-        beep("nfc")
-        beeped = True
-    card_clip = os.path.expanduser(card_clip)
-    if card_clip and os.path.isfile(card_clip):
-        played = subprocess.run(
-            ["aplay", "-q", "-D", SPK_DEV, card_clip], check=False
-        ).returncode == 0
-        mode = "spoken"
-    elif beeped and action in ("recognized", "selected", "enrolled"):
-        played = True
-        mode = "beep"
-    else:
-        played = False
-        mode = "missing"
-        log(f"NFC announcement clip missing: {card_clip or '(not configured)'}")
-    log_event("nfc_announced", action=action, played=played, mode=mode)
-    if played:
-        nfc_announcement_store.acknowledge(uid)
-    else:
-        nfc_announcement_store.clear_acknowledgement()
-        beep("fail")
-    return played
-
-
-def play_pending_nfc_announcement(*, force=False, expected_uid=None):
-    """Play at most one reader request while this process exclusively owns audio."""
-    global _last_nfc_announcement_poll
-    now = time.monotonic()
-    if not force and now - _last_nfc_announcement_poll < NFC_ANNOUNCEMENT_POLL_S:
-        return False
-    _last_nfc_announcement_poll = now
-    request = nfc_announcement_store.take()
-    if request is None:
-        return None
-    if expected_uid is not None and request["uid"] != expected_uid:
-        return None
-    return request["action"] if _play_nfc_prompt(
-        request["uid"], request["action"], request["prompt"]
-    ) else None
-
-
-def ensure_nfc_confirmation(context):
-    """Require successful feedback for this selected tag."""
-    uid = context.get("uid")
-    if uid is None or nfc_announcement_store.is_acknowledged(uid):
-        return True
-    if play_pending_nfc_announcement(force=True, expected_uid=uid):
-        return True
-    contact = context["contact"]
-    return _play_nfc_prompt(uid, "selected", contact.get("card_clip", ""))
-
-
-def legacy_job_recipient(path):
-    """Use only the recipient snapshot bound at recording time."""
-    try:
-        with open(path + ".json", encoding="utf-8") as handle:
-            recipient = json.load(handle).get("recipient")
-        if (
-            isinstance(recipient, str)
-            and recipient
-            and recipient.strip() == recipient
-            and "@" in recipient
-            and not any(character.isspace() for character in recipient)
-        ):
-            return recipient
-    except (OSError, AttributeError, ValueError, json.JSONDecodeError):
-        pass
-    return None
-
-
-def bind_legacy_job_recipient(path, recipient):
-    """Persist routing before the WAV becomes visible to the sender thread."""
-    metadata_path = path + ".json"
-    temporary_path = metadata_path + ".part"
-    with open(temporary_path, "w", encoding="utf-8") as handle:
-        json.dump({"version": 1, "recipient": recipient}, handle, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary_path, metadata_path)
-
-
-def track_sent_for_receipts(sent, recipient, *, local_message_id, flow):
-    """Persist the WhatsApp ID after acceptance without risking a duplicate send."""
-    whatsapp_id = parse_wacli_send_id(sent.stdout)
-    if not whatsapp_id:
-        log_event(
-            "listen_tracking_unavailable",
-            message_id=local_message_id,
-            flow=flow,
-            reason="missing_wacli_id",
-        )
-        return None
-    try:
-        tracked = receipt_store.track_sent(
-            whatsapp_id,
-            recipient,
-            local_message_id=local_message_id,
-            flow=flow,
-        )
-    except Exception as exc:
-        tracked = False
-        log(f"receipt tracking error after accepted send: {type(exc).__name__}")
-    if not tracked:
-        log_event(
-            "listen_tracking_unavailable",
-            message_id=local_message_id,
-            flow=flow,
-            reason="persist_failed",
-        )
-        return None
-    return whatsapp_id
-
-
-def send_legacy_outbox_file(fname):
-    """Keep pre-feature durable WAV jobs working with the family-group target."""
-    path = os.path.join(OUTBOX_DIR, fname)
-    metadata_path = path + ".json"
-    recipient = legacy_job_recipient(path)
-    if not recipient:
-        log(f"legacy send blocked for {fname}: no bound recipient")
-        log_event("send_blocked", flow="legacy", reason="missing_recipient")
-        return False
-    ogg = os.path.join(TEMP_DIR, f"legacy-{uuid.uuid4().hex}.ogg")
-    duration = wait_s = None
-    try:
-        milliseconds, _, raw_duration = fname[:-4].partition("-")
-        wait_s = round(time.time() - int(milliseconds) / 1000, 1)
-        duration = float(raw_duration)
-    except ValueError:
-        pass
-    converted = subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            path,
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "32k",
-            "-ar",
-            "48000",
-            "-ac",
-            "1",
-            ogg,
-        ]
+def log_sent_proof(job):
+    log_proof_event(
+        "sent",
+        flow=job.flow_kind,
+        pair_id=job.pair_id,
+        message_id=job.message_id,
+        target=job.recipient,
+        dur=job.duration,
     )
-    if converted.returncode != 0:
-        try:
-            os.remove(ogg)
-        except OSError:
-            pass
-        bad = os.path.join(OUTBOX_DIR, ".bad")
-        os.makedirs(bad, exist_ok=True)
-        os.rename(path, os.path.join(bad, fname))
-        if os.path.exists(metadata_path):
-            os.replace(metadata_path, os.path.join(bad, fname + ".json"))
-        log(f"ffmpeg failed on legacy {fname} - moved to .bad")
-        log_event("send_failed", flow="legacy", reason="convert")
-        return True
-    sent = subprocess.run(
-        [
-            WACLI_BIN,
-            "send",
-            "voice",
-            "--file",
-            ogg,
-            "--to",
-            recipient,
-            "--lock-wait",
-            SEND_LOCK_WAIT,
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        os.remove(ogg)
-    except OSError:
-        pass
-    if sent.returncode == 0:
-        whatsapp_id = track_sent_for_receipts(
-            sent,
-            recipient,
-            local_message_id=fname,
-            flow="legacy",
-        )
-        os.remove(path)
-        try:
-            os.remove(metadata_path)
-        except FileNotFoundError:
-            pass
-        send_success_notices.put(time.monotonic())
-        log(f"SENT legacy {fname} (queued {wait_s}s)")
-        log_event(
-            "sent",
-            flow="legacy",
-            target=recipient,
-            dur=duration,
-            queue_wait_s=wait_s,
-            whatsapp_id=whatsapp_id,
-        )
-        return True
-    log(f"legacy send failed for {fname}: {(sent.stderr or sent.stdout).strip()[:200]}")
-    return False
 
 
 def send_guided_job(job):
-    """Send only to the recipient stored atomically with this approved audio."""
-    ogg = os.path.join(TEMP_DIR, f"guided-{uuid.uuid4().hex}.ogg")
-    converted = subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            str(job.audio_path),
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "32k",
-            "-ar",
-            "48000",
-            "-ac",
-            "1",
-            ogg,
-        ]
-    )
-    if converted.returncode != 0:
-        try:
-            os.remove(ogg)
-        except OSError:
-            pass
-        outbox_store.set_state(job, "failed", increment_attempts=True)
-        log_event("outbox_failed", message_id=job.message_id, reason="convert")
-        log(f"guided conversion failed {job.message_id}; retained for parent")
+    """Send only the exact pair-bound job through the durable P2P adapter."""
+    result = job_sender.send(job)
+    if result == "sent":
+        log("SENT guided voice message")
         return True
-
-    # Persist 'sending' before crossing the external side-effect boundary.  A
-    # crash from here until completion becomes uncertain on restart, never an
-    # automatic duplicate resend.
-    job = outbox_store.set_state(job, "sending", increment_attempts=True)
-    sent = subprocess.run(
-        voice_send_command(WACLI_BIN, ogg, job.recipient, SEND_LOCK_WAIT),
-        capture_output=True,
-        text=True,
-    )
-    try:
-        os.remove(ogg)
-    except OSError:
-        pass
-    if sent.returncode == 0:
-        whatsapp_id = track_sent_for_receipts(
-            sent,
-            job.recipient,
-            local_message_id=job.message_id,
-            flow=job.flow_kind,
-        )
-        outbox_store.complete(job)
-        send_success_notices.put(time.monotonic())
-        log_event(
-            "sent",
-            flow=job.flow_kind,
-            message_id=job.message_id,
-            target=job.recipient,
-            dur=job.duration,
-            whatsapp_id=whatsapp_id,
-        )
-        log(f"SENT guided {job.message_id}")
+    if result == "failed":
+        log_event("outbox_failed", message_id=job.message_id, reason="peer_rejected")
         return True
-    outbox_store.set_state(job, "pending")
     log_event("outbox_retry", message_id=job.message_id, flow=job.flow_kind)
-    log(f"guided send retry {job.message_id}: {(sent.stderr or sent.stdout).strip()[:200]}")
     return False
 
 
 def sender_loop():
     failures = 0
     while True:
-        guided = outbox_store.jobs()
-        if guided:
-            if send_guided_job(guided[0]):
-                failures = 0
+        try:
+            guided = outbox_store.jobs()
+            if guided:
+                if send_guided_job(guided[0]):
+                    failures = 0
+                    continue
+                failures += 1
+                time.sleep(min(60, 5 * failures))
                 continue
-            failures += 1
-            time.sleep(min(60, 5 * failures))
-            continue
-        legacy = legacy_outbox_files()
-        if legacy:
-            if send_legacy_outbox_file(legacy[0]):
-                failures = 0
+            receipts = receipt_outbox.jobs()
+            if receipts:
+                result = send_receipt_job(receipt_outbox, receipts[0], peer_client)
+                if result in {"sent", "failed"}:
+                    failures = 0
+                    continue
+                failures += 1
+                time.sleep(min(60, 5 * failures))
                 continue
+            failures = 0
+            time.sleep(0.5)
+        except Exception as exc:
+            # Keep the network owner alive after local I/O failures without
+            # logging identifiers, paths, credentials, or raw transport output.
             failures += 1
-            if failures == SEND_FAIL_BEEP_AT:
-                log_event("send_failed", flow="legacy", reason="send")
-                if not _recording and not _guided_active:
-                    beep("fail")
+            log_event("sender_loop_retry", error=type(exc).__name__)
             time.sleep(min(60, 5 * failures))
-            continue
-        failures = 0
-        time.sleep(0.5)
 
 
 _led_last = 0.0
@@ -878,21 +496,8 @@ def ring_alert(source="new_message", settings=None):
 
 
 def load_event_metadata(fname):
-    """Compatibility for WAVs queued before durable sidecars were deployed."""
-    try:
-        match = None
-        with open(EVENTS_FILE, encoding="utf-8") as handle:
-            for line in handle:
-                event = json.loads(line)
-                if event.get("type") == "received" and event.get("file") == fname:
-                    match = {
-                        "chat": event.get("chat"),
-                        "msgid": event.get("msgid"),
-                        "sender_jid": event.get("sender_jid"),
-                    }
-        return match
-    except (FileNotFoundError, ValueError, json.JSONDecodeError):
-        return None
+    """Legacy event-derived routing is intentionally disabled."""
+    return None
 
 
 def queue_metadata(wav_path):
@@ -933,27 +538,32 @@ def release_claim(claim):
 
 
 def react_played(meta):
-    if not meta or not meta.get("msgid") or not meta.get("chat"):
+    if not meta or meta.get("protocol") != "p2p-v1":
         return
+    # Playback receipt storage failures must propagate before archive; only a
+    # genuinely absent or different pair is safe to skip.
+    configuration = PeerStore(PEER_FILE).load()
+    if configuration is None:
+        return
+    if (
+        meta.get("pair_id") != configuration["pair_id"]
+        or meta.get("origin_device") != configuration["peer_device"]
+        or meta.get("recipient_device") != configuration["local_device"]
+    ):
+        return
+    receipt = {
+        "version": 1,
+        "pair_id": meta["pair_id"],
+        "origin_device": configuration["local_device"],
+        "recipient_device": meta["origin_device"],
+        "message_id": meta.get("message_id"),
+        "played_at": time.time(),
+    }
     try:
-        command = [
-            WACLI_BIN,
-            "send",
-            "react",
-            "--to",
-            meta["chat"],
-            "--id",
-            meta["msgid"],
-            "--reaction",
-            "🎧",
-            "--lock-wait",
-            SEND_LOCK_WAIT,
-        ]
-        if meta.get("sender_jid"):
-            command += ["--sender", meta["sender_jid"]]
-        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception as exc:
-        log(f"react error: {exc}")
+        receipt_outbox.enqueue(receipt)
+    except (OSError, ValueError) as exc:
+        log_event("played_receipt_enqueue_failed", error=type(exc).__name__)
+        raise
 
 
 def wait_for_stable_open():
@@ -1125,15 +735,6 @@ def play_warning_for_approval(path, session_id=None):
     return play_audio_for_approval(path, session_id)
 
 
-def presence(kind, recipient):
-    subcommand = ["typing", "--media", "audio"] if kind == "recording" else ["paused"]
-    subprocess.Popen(
-        [WACLI_BIN, "presence", *subcommand, "--to", recipient, "--lock-wait", SEND_LOCK_WAIT],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
 def cleanup_temp_recordings():
     os.makedirs(TEMP_DIR, exist_ok=True)
     for path in Path(TEMP_DIR).iterdir():
@@ -1169,8 +770,6 @@ def capture_guided_recording(recipient, session_id=None, max_seconds=60):
     )
     started = time.monotonic()
     vad.start(started)
-    presence("recording", recipient)
-    presence_last = started
     closed_since = None
     stopped_by_press = False
     try:
@@ -1194,9 +793,6 @@ def capture_guided_recording(recipient, session_id=None, max_seconds=60):
                     break
                 if now - started >= max_seconds:
                     break
-                if now - presence_last >= 8:
-                    presence("recording", recipient)
-                    presence_last = now
                 if process.poll() is not None:
                     raise RuntimeError("arecord exited unexpectedly")
             process.send_signal(signal.SIGINT)
@@ -1221,7 +817,6 @@ def capture_guided_recording(recipient, session_id=None, max_seconds=60):
                 pass
         raise
     finally:
-        presence("paused", recipient)
         led.off()
         _recording = False
         if stopped_by_press:
@@ -1278,10 +873,10 @@ def play_next_legacy():
     try:
         subprocess.run(["aplay", "-q", "-D", SPK_DEV, str(path)], check=True, timeout=600)
         played_at = time.time()
+        react_played(meta)
         archive_played_file(
             QUEUE_DIR, path, metadata=meta, played_at=played_at
         )
-        react_played(meta)
         try:
             wait_s = time.time() - int(names[0].split("-", 1)[0]) / 1000
         except ValueError:
@@ -1298,35 +893,21 @@ def record_and_send_legacy(settings=None, pressed_at=None):
     global _recording
     settings = settings or caregiver_settings()
     max_seconds = settings["max_recording_seconds"]
-    card_state, context = claim_fresh_card_intent()
     intent = acknowledge_and_classify_legacy_press(pressed_at)
     if intent == "play":
         wait_for_stable_open()
-        if card_state in {"claimed", "expired"}:
-            # Hold-to-record still needs a hold. A quick release consumes the
-            # one-shot choice without playing an unrelated queued message or
-            # creating a near-silent recording.
-            log_event("nfc_recording_cancelled", reason="short_press")
-            return
         play_next_legacy()
         return
-    if card_state in {"stale", "expired"}:
-        block_unavailable_recipient()
-        return
-    if card_state == "none":
-        context = recording_recipient_context()
+    context = recording_recipient_context()
     if context is None:
         block_unavailable_recipient()
         return
     recipient = context["contact"]["jid"]
-    if context["via_card"] and not ensure_nfc_confirmation(context):
-        log_event("nfc_confirmation_failed")
-        return
-    if context["via_card"] and not button.is_pressed:
-        return
+    configuration = context["configuration"]
     _recording = True
     led.on()
-    part = os.path.join(OUTBOX_DIR, f"{int(time.time() * 1000)}.part")
+    part = os.path.join(TEMP_DIR, f"hold-{uuid.uuid4().hex}.part")
+    final_path = None
     recorder = subprocess.Popen(
         [
             "arecord",
@@ -1348,16 +929,10 @@ def record_and_send_legacy(settings=None, pressed_at=None):
     )
     started = time.monotonic()
     open_since = None
-    presence_last = None
     try:
         while True:
             time.sleep(POLL_S)
             now = time.monotonic()
-            if now - started >= MIN_HOLD_S and (
-                presence_last is None or now - presence_last >= 8
-            ):
-                presence("recording", recipient)
-                presence_last = now
             if not button.is_pressed:
                 open_since = open_since or now
                 if now - open_since >= CONFIRM_RELEASE_S:
@@ -1367,52 +942,45 @@ def record_and_send_legacy(settings=None, pressed_at=None):
             if now - started >= max_seconds:
                 break
         held = min(time.monotonic() - started, max_seconds)
-        led.off()
         recorder.send_signal(signal.SIGINT)
         recorder.wait()
-        if presence_last:
-            presence("paused", recipient)
         final_path = part[:-5] + f"-{held:.1f}.wav"
-        bind_legacy_job_recipient(final_path, recipient)
         os.replace(part, final_path)
+        outbox_store.approve(
+            final_path,
+            recipient,
+            "standalone",
+            held,
+            configuration=configuration,
+        )
+        Path(final_path).unlink()
+        final_path = None
     finally:
+        led.off()
         _recording = False
+        Path(part).unlink(missing_ok=True)
+        if final_path is not None:
+            Path(final_path).unlink(missing_ok=True)
 
 
 def run_guided_once(settings=None):
     global _guided_active
     settings = settings or caregiver_settings()
     session_id = uuid.uuid4().hex
-    card_state, context = claim_fresh_card_intent()
-    if card_state == "expired":
-        block_unavailable_recipient()
-        return
-    claim = None if card_state == "claimed" else claim_oldest()
-    if card_state == "stale" and not claim:
-        block_unavailable_recipient()
-        return
+    context = recording_recipient_context()
+    claim = claim_oldest()
     flow_kind = "reply" if claim else "standalone"
     metadata = claim["meta"] if claim else None
-    if not claim and card_state == "none":
-        context = recording_recipient_context()
-    recipient = metadata.get("chat") if metadata else (
-        context["contact"]["jid"] if context else None
+    configuration = context["configuration"] if context else None
+    routable = bool(
+        configuration
+        and metadata
+        and metadata.get("protocol") == "p2p-v1"
+        and metadata.get("pair_id") == configuration["pair_id"]
+        and metadata.get("origin_device") == configuration["peer_device"]
+        and metadata.get("recipient_device") == configuration["local_device"]
     )
-    if not claim:
-        if context is None:
-            block_unavailable_recipient()
-            return
-        if context["via_card"] and not ensure_nfc_confirmation(context):
-            log_event("nfc_confirmation_failed")
-            return
-    claim_recipient_allowed = False
-    if claim and recipient:
-        try:
-            claim_recipient_allowed = recipient in ContactStore(CONTACTS_FILE).allowed_jids()
-        except (ContactError, OSError):
-            claim_recipient_allowed = False
-    if claim and (not recipient or not claim_recipient_allowed):
-        # The message may be heard, but a reply is never guessed or rerouted.
+    if claim and not routable:
         try:
             play_audio_ordinary(claim["path"])
             claim["played_at"] = time.time()
@@ -1422,24 +990,32 @@ def run_guided_once(settings=None):
             release_claim(claim)
             raise
         return
+    if not claim and configuration is None:
+        block_unavailable_recipient()
+        return
 
+    recipient = configuration["peer_device"]
+    reply_to = metadata["message_id"] if claim else None
     led.off()
     io = PiGuidedIO(recipient, session_id, settings["max_recording_seconds"])
 
     def session_event(kind, **data):
         if kind == "guided_session_started" and claim:
             data["source_file"] = claim["path"].name
-        log_event(kind, **data)
+        if kind in {"guided_session_started", "guided_inbound_played", "guided_approved"}:
+            log_proof_event(kind, **data)
+        else:
+            log_event(kind, **data)
         if kind == "guided_inbound_played":
             claim["played_at"] = time.time()
             react_played(metadata)
 
-    session = GuidedSession(io, outbox_store, session_event)
+    session = GuidedSession(
+        io, outbox_store, session_event, peer_configuration=configuration
+    )
     _guided_active = True
     outcome = None
     try:
-        # Catch a receipt that arrived after the idle loop saw this press. The
-        # announcement finishes before the requested child interaction begins.
         play_pending_listened()
         outcome = session.run(
             recipient=recipient,
@@ -1449,6 +1025,7 @@ def run_guided_once(settings=None):
             delete_warning_path=str(PROMPTS["delete_warning"]),
             not_sent_path=str(PROMPTS["not_sent"]),
             incoming_path=str(claim["path"]) if claim else None,
+            reply_to=reply_to,
             session_id=session_id,
             auto_record_after_incoming=settings["after_listening"] == "invite_reply",
         )
@@ -1482,28 +1059,39 @@ def validate_prompts():
 
 
 def main():
-    global button, led, outbox_store, receipt_store
+    global button, led, outbox_store, receipt_store, receipt_outbox, job_sender, peer_client
     make_beeps()
     os.makedirs(QUEUE_DIR, exist_ok=True)
     os.makedirs(OUTBOX_DIR, exist_ok=True)
     os.makedirs(TEMP_DIR, exist_ok=True)
-    outbox_store = OutboxStore(OUTBOX_DIR)
-    receipt_store = ReceiptStore(LISTENED_DIR)
+    peer_store = PeerStore(PEER_FILE)
+    peer_client = PeerClient(peer_store, port=int(os.environ.get("MSGBOX_PEER_PORT", "8765")))
+    outbox_store = OutboxStore(OUTBOX_DIR, peer_store=peer_store)
+    receipt_store = PeerReceiptStore(LISTENED_DIR)
+    receipt_outbox = ReceiptOutbox(RECEIPT_OUTBOX_DIR)
+    job_sender = PeerJobSender(
+        outbox_store,
+        peer_client,
+        receipt_store,
+        success_cue=lambda: send_success_notices.put(time.monotonic()),
+        acceptance_event=log_sent_proof,
+    )
     recover_inflight()
     for _ in range(receipt_store.recover_inflight()):
         log_event("listen_announcement_recovered")
+    receipt_outbox.recover_startup()
     cleanup_temp_recordings()
     for partial in Path(OUTBOX_DIR).glob("*.part"):
         partial.unlink()
     for message_id in outbox_store.recover_startup():
-        log_event("outbox_uncertain", message_id=message_id)
+        log_event("outbox_retry_recovered", message_id=message_id)
 
     if "--drain" in sys.argv:
         ok = True
         for job in outbox_store.jobs():
             ok = send_guided_job(job) and ok
-        for filename in legacy_outbox_files():
-            ok = send_legacy_outbox_file(filename) and ok
+        for job in receipt_outbox.jobs():
+            ok = send_receipt_job(receipt_outbox, job, peer_client) != "retry" and ok
         return 0 if ok else 1
 
     try:
@@ -1526,7 +1114,7 @@ def main():
         f'after_listening={startup_settings["after_listening"]} '
         f"routing_mode={routing_mode()} "
         f"({len(queued())} queued, "
-        f"{len(outbox_store.jobs()) + len(legacy_outbox_files())} unsent)"
+        f"{len(outbox_store.jobs()) + receipt_outbox.pending_count()} unsent)"
     )
     announce_runtime_ready()
 
@@ -1538,7 +1126,6 @@ def main():
             maybe_play_send_success()
             if button.is_pressed:
                 break
-            play_pending_nfc_announcement()
             maybe_play_pending_listened()
             refresh_led()
             maybe_manual_ring()

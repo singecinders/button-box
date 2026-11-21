@@ -10,7 +10,6 @@ import tempfile
 import time
 from pathlib import Path
 
-from messagebox.contacts import ContactError, ContactStore
 from messagebox.onboarding.paths import (
     MODE_RECONCILE_PENDING_PATH,
     MODE_TRANSITION_LOCK_PATH,
@@ -25,17 +24,44 @@ from messagebox.onboarding.mode import (
     transition_lock,
     write_setup_marker,
 )
-from messagebox.onboarding.recipients import RecipientError, RecipientSetup
-from messagebox.runtime_paths import CONTACTS_FILE
+from messagebox.onboarding.peer_setup import PeerSetup
+from messagebox.peer_config import PeerStore
 
 
 RUNTIME_TARGET = "messagebox.target"
 RUNTIME_UNITS = (
     "messagebox-button.service",
-    "messagebox-sync.service",
-    "messagebox-poller.service",
+    "messagebox-peer.service",
     "messagebox-dash.service",
 )
+LEGACY_UNITS = (
+    "messagebox-sync.service",
+    "messagebox-poller.service",
+    "messagebox-nfc.service",
+    "messagebox-whatsapp-pairing.service",
+)
+
+
+def _retire_legacy_units(run):
+    for unit in LEGACY_UNITS:
+        enabled = run(
+            ["systemctl", "is-enabled", unit],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if enabled.returncode == 0:
+            run(["systemctl", "disable", "--now", unit], check=True)
+            continue
+        status = (enabled.stdout or "").strip()
+        error = (enabled.stderr or "").casefold()
+        if "does not exist" in error or "not found" in error:
+            continue
+        if status in {"disabled", "static", "indirect", "generated", "transient"}:
+            run(["systemctl", "stop", unit], check=True)
+            run(["systemctl", "disable", unit], check=True)
+            continue
+        raise RuntimeError("legacy service state is unavailable")
 
 
 def _atomic_json(path, document):
@@ -83,8 +109,8 @@ def complete(
     *,
     request_path=ONBOARDING_COMPLETION_REQUEST_PATH,
     enabled_path=ONBOARDING_ENABLED_PATH,
-    contacts_path=CONTACTS_FILE,
-    recipients=None,
+    peer_store=None,
+    peer_setup=None,
     run=subprocess.run,
     sleep=time.sleep,
     response_grace=3.0,
@@ -95,33 +121,31 @@ def complete(
 ):
     if os.geteuid() != 0:
         raise RuntimeError("completion gate requires root")
-    with transition_lock(lock_path, trusted_uid=lock_uid):
+    peer_store = peer_store or PeerStore()
+    peer_setup = peer_setup or PeerSetup()
+    with transition_lock(lock_path, trusted_uid=lock_uid), peer_store.read_lock():
         _valid_request(request_path)
         enabled_path = Path(enabled_path)
         if read_mode(enabled_path, trusted_uid=marker_uid) is not Mode.SETUP:
             raise RuntimeError("onboarding gate is unavailable")
-        recipient_setup = recipients or RecipientSetup(contacts_path=contacts_path)
-        recipient_state = recipient_setup.public_state()
-        contacts = ContactStore(contacts_path).load()
-        default = contacts["default_recipient"]
-        if recipient_state["status"] != "complete" or default not in contacts["contacts"]:
-            raise RuntimeError("recipient setup is incomplete")
-        has_cards = any(contact["card_uids"] for contact in contacts["contacts"].values())
+        configuration = peer_store.load()
+        if configuration is None:
+            raise RuntimeError("peer pairing is incomplete")
+        voice_state = peer_setup.public_state_for(configuration)
+        if not isinstance(voice_state, dict) or voice_state.get("status") != "complete":
+            raise RuntimeError("peer voice test is incomplete")
         sleep(response_grace)
+        # The shared read lock blocks unpair/replacement through final startup.
+        voice_state = peer_setup.public_state_for(configuration)
+        if voice_state.get("status") != "complete":
+            raise RuntimeError("peer voice test changed during completion")
         queue_reconcile(run=run, pending_path=pending_path, reason="completion")
         removed_gate = False
         try:
+            _retire_legacy_units(run)
             run(["systemctl", "enable", *RUNTIME_UNITS], check=True)
-            # The reader remains available so caregivers can pair cards later.
-            # With zero mappings it cannot affect the default-recipient route.
-            run(["systemctl", "enable", "messagebox-nfc.service"], check=True)
             run(
-                [
-                    "systemctl",
-                    "stop",
-                    "messagebox-onboarding-voice.target",
-                    "messagebox-onboarding-nfc.service",
-                ],
+                ["systemctl", "stop", "messagebox-onboarding-voice.target"],
                 check=True,
             )
             remove_setup_marker(enabled_path)
@@ -137,7 +161,6 @@ def complete(
             if removed_gate:
                 _restore_onboarding(enabled_path, run=run)
             raise
-    return {"has_cards": has_cards}
 
 
 def main():
@@ -148,6 +171,6 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ContactError, RecipientError, OSError, RuntimeError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         print(f"completion gate: {exc}", file=os.sys.stderr)
         raise SystemExit(1)

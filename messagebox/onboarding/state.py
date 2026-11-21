@@ -21,8 +21,8 @@ WIFI_SELECT = "WIFI_SELECT"
 WIFI_CONNECTING = "WIFI_CONNECTING"
 WIFI_ASSOCIATED = "WIFI_ASSOCIATED"
 WIFI_FAILED = "WIFI_FAILED"
-WHATSAPP_PENDING = "WHATSAPP_PENDING"
-WHATSAPP_READY = "WHATSAPP_READY"
+PEER_PENDING = "PEER_PENDING"
+PEER_READY = "PEER_READY"
 
 CURRENT_PHASES = frozenset(
     {
@@ -30,8 +30,8 @@ CURRENT_PHASES = frozenset(
         WIFI_CONNECTING,
         WIFI_ASSOCIATED,
         WIFI_FAILED,
-        WHATSAPP_PENDING,
-        WHATSAPP_READY,
+        PEER_PENDING,
+        PEER_READY,
     }
 )
 SAFE_ERRORS = frozenset(
@@ -47,13 +47,10 @@ SAFE_ERRORS = frozenset(
         "CHECK_COMMAND_FAILED",
     }
 )
-WHATSAPP_PROOFS = frozenset(
-    {
-        "whatsapp_authenticated",
-        "whatsapp_connected",
-    }
-)
-ALL_PROOFS = PROOFS | WHATSAPP_PROOFS
+# Pairing is proved by the mutual join/confirm exchange. Reachability is
+# reported separately and is never inferred from disk recovery.
+PEER_PROOFS = frozenset({"peer_paired"})
+ALL_PROOFS = PROOFS | PEER_PROOFS
 
 _STATE_KEYS = frozenset(
     {
@@ -118,14 +115,14 @@ def _validate(document):
         or len(proofs) != len(set(proofs))
     ):
         raise StateError("onboarding state has invalid connectivity proofs")
-    if document["phase"] == WHATSAPP_PENDING and (
+    if document["phase"] == PEER_PENDING and (
         set(proofs) != PROOFS or document["safe_error"] is not None
     ):
         raise StateError("completed Wi-Fi state lacks connectivity proof")
-    if document["phase"] == WHATSAPP_READY and (
+    if document["phase"] == PEER_READY and (
         set(proofs) != ALL_PROOFS or document["safe_error"] is not None
     ):
-        raise StateError("completed WhatsApp state lacks proof")
+        raise StateError("completed peer state lacks proof")
     return document
 
 
@@ -289,40 +286,40 @@ class StateStore:
             if document["phase"] == WIFI_CONNECTING:
                 document["safe_error"] = "ASSOCIATION_FAILED"
                 self._transition(document, WIFI_FAILED, self._now())
-            elif document["phase"] in {WIFI_ASSOCIATED, WHATSAPP_PENDING, WHATSAPP_READY}:
+            elif document["phase"] in {WIFI_ASSOCIATED, PEER_PENDING, PEER_READY}:
                 document["safe_error"] = "CONNECTION_LOST"
                 document["proofs"] = []
                 self._transition(document, WIFI_FAILED, self._now())
 
         return self._update(operation)
 
-    def mark_whatsapp_ready(self, proofs):
-        """Advance only after the private worker proves auth and connectivity."""
+    def mark_peer_ready(self, proofs):
+        """Advance only after the private worker proves pairing and connectivity."""
         proofs = set(proofs)
-        if proofs != WHATSAPP_PROOFS:
-            raise StateError("WhatsApp proof is invalid")
+        if proofs != PEER_PROOFS:
+            raise StateError("peer proof is invalid")
 
         def operation(document):
-            if document["phase"] == WHATSAPP_READY:
+            if document["phase"] == PEER_READY:
                 return
-            if document["phase"] != WHATSAPP_PENDING:
-                raise StateError("WhatsApp readiness is not expected")
+            if document["phase"] != PEER_PENDING:
+                raise StateError("peer readiness is not expected")
             document["proofs"] = sorted(PROOFS | proofs)
             document["safe_error"] = None
-            self._transition(document, WHATSAPP_READY, self._now())
+            self._transition(document, PEER_READY, self._now())
 
         return self._update(operation)
 
-    def mark_whatsapp_unlinked(self):
-        """Return to pairing after the worker confirms remote logout."""
+    def mark_peer_unpaired(self):
+        """Return to pairing after the fixed peer has been removed."""
         def operation(document):
-            if document["phase"] == WHATSAPP_PENDING:
+            if document["phase"] == PEER_PENDING:
                 return
-            if document["phase"] != WHATSAPP_READY:
-                raise StateError("WhatsApp unlink is not expected")
+            if document["phase"] != PEER_READY:
+                raise StateError("peer unpairing is not expected")
             document["proofs"] = sorted(PROOFS)
             document["safe_error"] = None
-            self._transition(document, WHATSAPP_PENDING, self._now())
+            self._transition(document, PEER_PENDING, self._now())
 
         return self._update(operation)
 
@@ -354,7 +351,7 @@ class StateStore:
             document["safe_error"] = safe_error
             document["updated_at"] = now
             if proofs == PROOFS and safe_error is None:
-                self._transition(document, WHATSAPP_PENDING, now)
+                self._transition(document, PEER_PENDING, now)
 
         return self._update(operation)
 

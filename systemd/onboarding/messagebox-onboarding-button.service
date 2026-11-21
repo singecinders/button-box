@@ -22,7 +22,6 @@ EnvironmentFile=/etc/messagebox/env
 EnvironmentFile=/run/messagebox-audio/audio.env
 Environment=HOME=/var/lib/messagebox
 Environment=PYTHONPATH=/opt/messagebox
-Environment=WACLI_STORE_DIR=/var/lib/messagebox/wacli
 Environment=GPIOZERO_PIN_FACTORY=lgpio
 Environment=MSGBOX_GUIDED_REPLY=1
 Environment=MSGBOX_AUTO_RECORD_AFTER_INCOMING=1

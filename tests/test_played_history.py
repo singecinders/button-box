@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import threading
@@ -16,7 +17,6 @@ from messagebox.played_history import (
     RETENTION_SECONDS,
     archive_played_file,
     list_played_history,
-    recent_reply_recipient,
     read_played_file,
     requeue_played_file,
 )
@@ -31,21 +31,44 @@ class PlayedHistoryTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def message(self, name, *, size=8000, chat="120363000001@g.us"):
+    def message(self, name, *, size=8000):
         path = self.queue / name
         with wave.open(str(path), "wb") as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(8000)
             audio.writeframes(b"\x00\x00" * size)
-        Path(f"{path}.json").write_text(
+        pair_id = "33" * 16
+        origin = "22" * 16
+        recipient = "11" * 16
+        message_id = hashlib.sha256(name.encode("ascii")).hexdigest()[:32]
+        metadata = {
+            "version": 2,
+            "protocol": "p2p-v1",
+            "pair_id": pair_id,
+            "origin_device": origin,
+            "recipient_device": recipient,
+            "message_id": message_id,
+            "reply_to": None,
+            "created_at": 1,
+            "media_type": "ogg-opus",
+        }
+        Path(f"{path}.json").write_text(json.dumps(metadata), encoding="utf-8")
+        key = hashlib.sha256(
+            "\0".join((pair_id, origin, message_id)).encode("ascii")
+        ).hexdigest()
+        record_dir = self.queue.parent / "state" / "peer-inbox" / "records"
+        record_dir.mkdir(parents=True, exist_ok=True)
+        (record_dir / f"{key}.json").write_text(
             json.dumps(
                 {
                     "version": 1,
-                    "chat": chat,
-                    "msgid": name,
-                    "sender_jid": "15551234567@s.whatsapp.net",
-                    "media_type": "audio",
+                    "state": "committed",
+                    "pair_id": pair_id,
+                    "origin_device": origin,
+                    "recipient_device": recipient,
+                    "message_id": message_id,
+                    "queue_file": name,
                 }
             ),
             encoding="utf-8",
@@ -58,8 +81,8 @@ class PlayedHistoryTests(unittest.TestCase):
 
         self.assertFalse(source.exists())
         metadata = json.loads(Path(f"{archived}.json").read_text(encoding="utf-8"))
-        self.assertEqual(metadata["chat"], "120363000001@g.us")
-        self.assertEqual(metadata["msgid"], "1000-message.wav")
+        self.assertEqual(metadata["origin_device"], "22" * 16)
+        self.assertEqual(metadata["message_id"], hashlib.sha256(b"1000-message.wav").hexdigest()[:32])
         self.assertEqual(metadata["played_at"], 2000)
         self.assertEqual(metadata["duration_s"], 1)
 
@@ -73,8 +96,8 @@ class PlayedHistoryTests(unittest.TestCase):
         queued_metadata = json.loads(
             Path(f"{queued}.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(queued_metadata["chat"], metadata["chat"])
-        self.assertEqual(queued_metadata["msgid"], metadata["msgid"])
+        self.assertEqual(queued_metadata["origin_device"], metadata["origin_device"])
+        self.assertEqual(queued_metadata["message_id"], metadata["message_id"])
         self.assertEqual(queued_metadata["replay_history_file"], archived.name)
         self.assertEqual(list_played_history(self.queue, now=2002), [])
 
@@ -301,94 +324,6 @@ class PlayedHistoryTests(unittest.TestCase):
                 archived = archive_played_file(self.queue, source, played_at=2000)
                 with self.assertRaisesRegex(ValueError, "reply route"):
                     requeue_played_file(self.queue, archived.name, now=2001)
-
-    def test_recent_reply_uses_only_fresh_authorized_latest_route(self):
-        source = self.message("2000-message.wav")
-        archive_played_file(self.queue, source, played_at=2000)
-        allowed = {"120363000001@g.us"}
-
-        self.assertEqual(
-            recent_reply_recipient(self.queue, allowed, now=2001),
-            ("route", "120363000001@g.us"),
-        )
-        self.assertEqual(
-            recent_reply_recipient(self.queue, set(), now=2001),
-            ("blocked", None),
-        )
-        self.assertEqual(
-            recent_reply_recipient(self.queue, allowed, now=5601),
-            ("fallback", None),
-        )
-        self.assertEqual(
-            recent_reply_recipient(self.queue / "empty", allowed, now=2001),
-            ("fallback", None),
-        )
-
-    def test_active_newest_replay_remains_the_recent_route_in_every_queue_state(self):
-        older_chat = "120363000001@g.us"
-        newest_chat = "120363000002@g.us"
-        archive_played_file(
-            self.queue,
-            self.message("1000-older.wav", chat=older_chat),
-            played_at=1000,
-        )
-        newest = archive_played_file(
-            self.queue,
-            self.message("2000-newest.wav", chat=newest_chat),
-            played_at=2000,
-        )
-        self.assertEqual(requeue_played_file(self.queue, newest.name, now=2001), "queued")
-        replay = next(self.queue.glob("*.wav"))
-        replay_metadata = Path(f"{replay}.json")
-        allowed = {older_chat, newest_chat}
-
-        for state in ("queue", ".inflight", ".hold", ".trash"):
-            with self.subTest(state=state):
-                self.assertEqual(
-                    recent_reply_recipient(self.queue, allowed, now=2001),
-                    ("route", newest_chat),
-                )
-                self.assertEqual(list_played_history(self.queue, now=2001)[0]["file"], "1000-older.wav")
-            if state != ".trash":
-                next_state = {
-                    "queue": ".inflight",
-                    ".inflight": ".hold",
-                    ".hold": ".trash",
-                }[state]
-                destination = self.queue / next_state
-                destination.mkdir(exist_ok=True)
-                moved = destination / replay.name
-                moved_metadata = Path(f"{moved}.json")
-                replay.replace(moved)
-                replay_metadata.replace(moved_metadata)
-                replay, replay_metadata = moved, moved_metadata
-
-    def test_invalid_or_removed_newest_route_never_selects_an_older_sender(self):
-        allowed_chat = "120363000001@g.us"
-        for newest_chat in ("120363000002@g.us", "not-a-chat"):
-            with self.subTest(newest_chat=newest_chat), tempfile.TemporaryDirectory() as directory:
-                queue = Path(directory) / "queue"
-                queue.mkdir()
-                archive_played_file(
-                    queue,
-                    self.message("1000-older.wav", chat=allowed_chat),
-                    played_at=1000,
-                )
-                # The helper creates in self.queue, so move this synthetic newest
-                # source into the isolated queue before archiving it.
-                source = self.message("2000-newest.wav", chat=newest_chat)
-                source_metadata = Path(f"{source}.json")
-                isolated_source = queue / source.name
-                isolated_metadata = Path(f"{isolated_source}.json")
-                source.replace(isolated_source)
-                source_metadata.replace(isolated_metadata)
-                archive_played_file(queue, isolated_source, played_at=2000)
-
-                self.assertEqual(
-                    recent_reply_recipient(queue, {allowed_chat}, now=2001),
-                    ("blocked", None),
-                )
-
 
 if __name__ == "__main__":
     unittest.main()

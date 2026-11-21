@@ -6,6 +6,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import time
@@ -13,14 +14,12 @@ import wave
 from contextlib import contextmanager
 from pathlib import Path
 
-from messagebox.contacts import ContactError, validate_contact
 
 
 METADATA_LIMIT = 20
 MEDIA_LIMIT = 10
 RETENTION_SECONDS = 14 * 86400
 MEDIA_BYTES_LIMIT = 128 * 1024 * 1024
-RECENT_REPLY_SECONDS = 3600
 
 
 def played_dir(queue_dir: str | Path) -> Path:
@@ -87,11 +86,13 @@ def _record_time(metadata_path: Path, metadata: dict) -> float:
 
 
 def _has_reply_route(metadata: dict) -> bool:
-    try:
-        contact = validate_contact(metadata.get("chat"), "Original reply route")
-    except ContactError:
+    if metadata.get("protocol") != "p2p-v1":
         return False
-    return contact["jid"] == metadata.get("chat")
+    for field in ("pair_id", "origin_device", "recipient_device", "message_id"):
+        value = metadata.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value, re.ASCII):
+            return False
+    return metadata.get("origin_device") != metadata.get("recipient_device")
 
 
 def _replay_name(metadata: dict) -> str | None:
@@ -294,27 +295,6 @@ def list_played_history(
                 }
             )
     return sorted(records, key=lambda item: item["played_at"], reverse=True)[:METADATA_LIMIT]
-
-
-def recent_reply_recipient(
-    queue_dir: str | Path,
-    allowed_jids,
-    *,
-    now: float | None = None,
-    max_age: float = RECENT_REPLY_SECONDS,
-) -> tuple[str, str | None]:
-    """Classify the exact route of the newest retained played message."""
-    current = time.time() if now is None else now
-    records = list_played_history(queue_dir, now=current, include_active=True)
-    if not records:
-        return "fallback", None
-    latest = records[0]
-    if current - latest["played_at"] > max_age:
-        return "fallback", None
-    chat = latest["metadata"].get("chat")
-    if not isinstance(chat, str) or chat not in set(allowed_jids):
-        return "blocked", None
-    return "route", chat
 
 
 def read_played_file(

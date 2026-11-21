@@ -13,7 +13,6 @@ WorkingDirectory=/opt/messagebox
 EnvironmentFile=/etc/messagebox/env
 EnvironmentFile=/run/messagebox-audio/audio.env
 Environment=HOME=/var/lib/messagebox
-Environment=WACLI_STORE_DIR=/var/lib/messagebox/wacli
 UMask=0077
 ExecStart=/usr/bin/python3 -m messagebox.dashboard.app
 Restart=always

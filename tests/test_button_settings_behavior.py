@@ -182,7 +182,8 @@ class ButtonSettingsBehaviorTests(unittest.TestCase):
             button_send.led = original_led
 
     def test_press_acknowledgement_is_generated_audibly(self):
-        self.assertEqual(button_send.BEEPS["nfc"][1:], button_send.BEEPS["press"][1:])
+        self.assertNotIn("nfc", button_send.BEEPS)
+        self.assertEqual(button_send.BEEPS["press"][1:], ("880", "0.40", "12"))
         self.assertEqual(button_send.BEEPS["ready"][1:], ("1320", "0.24", "8"))
         with patch.object(button_send.subprocess, "run") as run:
             button_send.make_beeps()

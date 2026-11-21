@@ -1,0 +1,31 @@
+[Unit]
+Description=Button Box authenticated fixed-peer receiver
+After=tailscaled.service network-online.target
+Wants=tailscaled.service network-online.target
+PartOf=messagebox.target messagebox-onboarding-voice.target
+
+[Service]
+Type=simple
+User=messagebox
+Group=messagebox
+WorkingDirectory=/opt/messagebox
+EnvironmentFile=/etc/messagebox/env
+Environment=HOME=/var/lib/messagebox
+UMask=0077
+ExecStart=/usr/bin/python3 -m messagebox.peer_service
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/messagebox /run/messagebox
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+RestrictRealtime=yes
+MemoryMax=512M
+LimitCORE=0
+
+[Install]
+WantedBy=messagebox.target

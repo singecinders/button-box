@@ -35,6 +35,23 @@ LISTENED_FALLBACK_WAV = os.environ.get(
     "MSGBOX_LISTENED_FALLBACK_WAV",
     str(APP_DIR / "sounds" / "listen-receipts" / "someone-listened.wav"),
 )
+_EVENT_LOCK = threading.Lock()
+
+
+def peer_event(event):
+    """Append private pair-scoped proof events without exposing them in logs."""
+    encoded = (json.dumps(event, sort_keys=True) + "\n").encode("utf-8")
+    path = STATE_DIR / "events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with _EVENT_LOCK:
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            os.write(descriptor, encoded)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 class RequestFailure(ValueError):
@@ -47,7 +64,7 @@ class RequestFailure(ValueError):
 class PeerApplication:
     def __init__(self, store=None, inbox=None, receipts=None, fallback_clip=LISTENED_FALLBACK_WAV):
         self.store = store or PeerStore(PEER_FILE)
-        self.inbox = inbox or PeerInbox()
+        self.inbox = inbox or PeerInbox(event_sink=peer_event)
         self.receipts = receipts or PeerReceiptStore(STATE_DIR / "peer-listened-receipts")
         self.fallback_clip = fallback_clip
 

@@ -16,26 +16,19 @@ from messagebox.identity import read_box_id
 from messagebox.onboarding.comitup_adapter import ComitupAdapter, ComitupError
 from messagebox.onboarding.connectivity import ConnectivityChecker
 from messagebox.onboarding.completion import request_completion
-from messagebox.onboarding.nfc import NfcOnboardingClient, NfcOnboardingError
 from messagebox.onboarding.paths import ONBOARDING_CONFIG_PATH, ONBOARDING_STATE_PATH
+from messagebox.onboarding.peer import PairingError, PeerPairingClient
 from messagebox.onboarding.state import (
+    PEER_PENDING,
+    PEER_PROOFS,
+    PEER_READY,
     PROOFS,
     SAFE_ERRORS,
-    WHATSAPP_PENDING,
-    WHATSAPP_PROOFS,
-    WHATSAPP_READY,
     WIFI_ASSOCIATED,
     WIFI_CONNECTING,
     WIFI_FAILED,
     StateError,
     StateStore,
-)
-from messagebox.onboarding.whatsapp import (
-    SAFE_ERRORS as WHATSAPP_SAFE_ERRORS,
-    PairingError,
-    WhatsAppPairingClient,
-    normalize_pair_code,
-    normalize_phone,
 )
 from messagebox.settings import RINGTONES, RevisionConflict, SettingsError, SettingsStore, ringtone_path
 from messagebox.tailnet import normalize_tailscale_host, request_origin
@@ -59,8 +52,6 @@ _CANONICAL_HOST = re.compile(
 )
 _HEX_PSK = re.compile(r"[0-9a-fA-F]{64}\Z")
 _PERCENT_ESCAPE = re.compile(br"%(?![0-9A-Fa-f]{2})")
-_PHONE_HINT = re.compile(r"WhatsApp number ending in [0-9]{4}\Z")
-_RECIPIENT_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
 _OPEN_SECURITY = frozenset({"open", "unencrypted", "none"})
 _PROTECTED_SECURITY = frozenset(
     {"protected", "encrypted", "secured", "wpa", "wpa2", "wpa3"}
@@ -327,8 +318,7 @@ def create_app(
     state_path=STATE_PATH,
     adapter=None,
     connectivity_checker=None,
-    whatsapp_client=None,
-    nfc_client=None,
+    peer_client=None,
     caregiver_settings=None,
     completion_request=request_completion,
     clock=time.time,
@@ -365,14 +355,13 @@ def create_app(
     store.initialize()
     comitup = adapter or ComitupAdapter()
     checker = connectivity_checker or ConnectivityChecker()
-    whatsapp = whatsapp_client or WhatsAppPairingClient()
-    nfc = nfc_client or NfcOnboardingClient()
+    peer = peer_client or PeerPairingClient()
     settings = caregiver_settings or SettingsStore()
 
     def reconcile_home():
         try:
             state = store.load()
-            if state["phase"] in {WHATSAPP_PENDING, WHATSAPP_READY}:
+            if state["phase"] in {PEER_PENDING, PEER_READY}:
                 return state
             result = checker.check() if hasattr(checker, "check") else checker()
             if not isinstance(result, dict):
@@ -415,261 +404,141 @@ def create_app(
     ):
         static_files[name] = (STATIC_DIR.joinpath(name).read_bytes(), content_type)
 
-    def safe_whatsapp_state(state):
-        if selected_mode != "HOME" or state["phase"] not in {
-            WHATSAPP_PENDING,
-            WHATSAPP_READY,
-        }:
-            return {
-                "status": "idle",
-                "pairing_code": None,
-                "phone_hint": None,
-                "eligible_count": 0,
-                "safe_error": None,
-            }
-        try:
-            worker = whatsapp.status()
-        except (OSError, PairingError):
-            return {
-                "status": "failed",
-                "pairing_code": None,
-                "phone_hint": None,
-                "eligible_count": 0,
-                "safe_error": "PAIRING_UNAVAILABLE",
-            }
-        allowed_statuses = {
-            "idle",
-            "starting",
-            "code_pending",
-            "bootstrapping",
-            "verifying",
-            "expired",
-            "failed",
-            "ready",
-        }
-        status = worker.get("status")
-        code = worker.get("pairing_code")
-        hint = worker.get("phone_hint")
-        count = worker.get("eligible_count")
-        error = worker.get("safe_error")
+    def safe_label(value, *, required):
+        if value is None and not required:
+            return None
         if (
-            status not in allowed_statuses
-            or (code is not None and not isinstance(code, str))
-            or (
-                hint is not None
-                and (
-                    not isinstance(hint, str)
-                    or (hint != "Linked account" and not _PHONE_HINT.fullmatch(hint))
-                )
-            )
-            or type(count) is not int
-            or not 0 <= count <= 10
-            or (error is not None and error not in WHATSAPP_SAFE_ERRORS)
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > 80
+            or any(unicodedata.category(character).startswith("C") for character in value)
         ):
             raise PairingError("pairing_response_invalid")
-        if code is not None:
-            try:
-                code = normalize_pair_code(code)
-            except PairingError as exc:
-                raise PairingError("pairing_response_invalid") from exc
-        if status == "ready" and state["phase"] == WHATSAPP_PENDING:
-            state = store.mark_whatsapp_ready(WHATSAPP_PROOFS)
-        return {
+        return value
+
+    def safe_peer_state(document, *, include_phrase=False):
+        if not isinstance(document, dict):
+            raise PairingError("pairing_response_invalid")
+        status = document.get("status")
+        if status not in {"unpaired", "offer", "paired"}:
+            raise PairingError("pairing_response_invalid")
+        result = {
             "status": status,
-            "pairing_code": code if status == "code_pending" else None,
-            "phone_hint": hint if status == "ready" else None,
-            "eligible_count": count if status == "ready" else 0,
-            "safe_error": error,
+            "peer_label": safe_label(
+                document.get("peer_label"), required=status == "paired"
+            ),
         }
+        if status != "paired" and result["peer_label"] is not None:
+            raise PairingError("pairing_response_invalid")
+        if include_phrase:
+            phrase = document.get("pairing_phrase")
+            try:
+                phrase_size = len(phrase.encode("ascii")) if isinstance(phrase, str) else 0
+            except UnicodeError as exc:
+                raise PairingError("pairing_response_invalid") from exc
+            if (
+                status != "offer"
+                or not isinstance(phrase, str)
+                or not phrase.startswith("BBP1.")
+                or not 5 < phrase_size <= 4096
+            ):
+                raise PairingError("pairing_response_invalid")
+            result["pairing_phrase"] = phrase
+        return result
+
+    def safe_voice_state(document):
+        if not isinstance(document, dict):
+            raise PairingError("pairing_response_invalid")
+        status = document.get("status")
+        if status not in {"unpaired", "testing", "complete"}:
+            raise PairingError("pairing_response_invalid")
+        proof = document.get("proof")
+        fields = ("received", "played", "replied")
+        if not isinstance(proof, dict) or any(
+            not isinstance(proof.get(field), bool) for field in fields
+        ):
+            raise PairingError("pairing_response_invalid")
+        result = {
+            "status": status,
+            "peer_label": safe_label(
+                document.get("peer_label"), required=status != "unpaired"
+            ),
+            "proof": {field: proof[field] for field in fields},
+        }
+        if status == "unpaired" and result["peer_label"] is not None:
+            raise PairingError("pairing_response_invalid")
+        if status == "complete" and not all(result["proof"].values()):
+            raise PairingError("pairing_response_invalid")
+        return result
+
+    def observe_peer(document):
+        result = safe_peer_state(document)
+        state = store.load()
+        if result["status"] == "paired" and state["phase"] == PEER_PENDING:
+            store.mark_peer_ready(PEER_PROOFS)
+        elif result["status"] != "paired" and state["phase"] == PEER_READY:
+            store.mark_peer_unpaired()
+        return result
+
+    def peer_failure(exc, *, joining=False):
+        if joining and exc.code in {"invalid_pairing_phrase", "offer_expired"}:
+            raise RequestError("400 Bad Request", "Pairing phrase is invalid or expired") from None
+        if exc.code in {
+            "already_paired",
+            "pairing_in_progress",
+            "wrong_pairing_generation",
+            "peer_not_paired",
+            "pairing_rejected",
+            "third_party_rejected",
+            "self_pairing_rejected",
+            "tailscale_identity_mismatch",
+        }:
+            raise RequestError("409 Conflict", "Peer pairing cannot be updated now") from None
+        raise RequestError("503 Service Unavailable", "Peer setup is temporarily unavailable") from None
 
     def safe_state(state):
-        whatsapp_state = safe_whatsapp_state(state)
-        if whatsapp_state["status"] == "ready" and state["phase"] == WHATSAPP_PENDING:
-            state = store.load()
-        recipient_setup = {
-            "status": "choose",
-            "default": None,
+        peer_state = {"status": "unpaired", "peer_label": None}
+        voice_state = {
+            "status": "unpaired",
+            "peer_label": None,
             "proof": {"received": False, "played": False, "replied": False},
         }
-        if whatsapp_state["status"] == "ready":
+        if selected_mode == "HOME" and state["phase"] in {PEER_PENDING, PEER_READY}:
             try:
-                recipient_setup = safe_recipient_state(
-                    whatsapp.recipient_state(), include_list=False
-                )
+                worker_state = peer.status()
             except (OSError, PairingError):
-                recipient_setup["status"] = "error"
-        nfc_setup = {"status": "idle", "mapped_count": 0}
-        if recipient_setup["status"] == "complete":
-            try:
-                nfc_state = safe_nfc_state(nfc.status(), include_recipients=False)
-                nfc_setup = {
-                    "status": nfc_state["status"],
-                    "mapped_count": nfc_state["mapped_count"],
-                }
-            except (OSError, NfcOnboardingError):
-                # A worker-start race must not look like a reader failure or
-                # pull a completed caregiver into NFC before they choose it.
-                nfc_setup["status"] = "idle"
+                peer_state = {"status": "failed", "peer_label": None}
+            else:
+                peer_state = safe_peer_state(worker_state)
+                if peer_state["status"] == "paired":
+                    if state["phase"] == PEER_PENDING:
+                        state = store.mark_peer_ready(PEER_PROOFS)
+                    try:
+                        worker_voice_state = peer.voice_state()
+                    except (OSError, PairingError):
+                        voice_state = {
+                            "status": "error",
+                            "peer_label": peer_state["peer_label"],
+                            "proof": {"received": False, "played": False, "replied": False},
+                        }
+                    else:
+                        voice_state = safe_voice_state(worker_voice_state)
+                elif state["phase"] == PEER_READY:
+                    state = store.mark_peer_unpaired()
+        wifi_state = {"status": state["phase"], "safe_error": state["safe_error"]}
         return {
             "phase": state["phase"],
-            "box_id": read_box_id(),
             "safe_error": state["safe_error"],
             "mode": selected_mode,
-            "whatsapp": whatsapp_state,
-            "recipient_setup": recipient_setup,
-            "nfc_setup": nfc_setup,
+            "box_id": read_box_id(),
+            "setup": {
+                "wifi": wifi_state,
+                "peer": peer_state,
+                "voice_test": voice_state,
+            },
+            "peer": peer_state,
+            "voice_test": voice_state,
         }
-
-    def safe_recipient_state(document, *, include_list=True):
-        if not isinstance(document, dict) or set(document) != {
-            "status", "default", "proof", "recipients"
-        }:
-            raise PairingError("recipient_response_invalid")
-        if document["status"] not in {"choose", "deferred", "testing", "complete", "error"}:
-            raise PairingError("recipient_response_invalid")
-        proof = document["proof"]
-        if (
-            not isinstance(proof, dict)
-            or set(proof) != {"received", "played", "replied"}
-            or any(not isinstance(value, bool) for value in proof.values())
-        ):
-            raise PairingError("recipient_response_invalid")
-        recipients = document["recipients"]
-        if not isinstance(recipients, list) or len(recipients) > 20:
-            raise PairingError("recipient_response_invalid")
-        cleaned = []
-        for recipient in recipients:
-            legacy_keys = {
-                "token", "label", "kind", "configured", "is_default", "available", "card_count"
-            }
-            current_keys = legacy_keys | {"secondary_label", "metadata_status"}
-            if not isinstance(recipient, dict) or set(recipient) not in {
-                frozenset(legacy_keys), frozenset(current_keys)
-            }:
-                raise PairingError("recipient_response_invalid")
-            recipient = dict(recipient)
-            recipient.setdefault("secondary_label", None)
-            recipient.setdefault("metadata_status", "ready")
-            token = recipient["token"]
-            label = recipient["label"]
-            if (
-                not isinstance(token, str)
-                or not _RECIPIENT_TOKEN.fullmatch(token)
-                or not isinstance(label, str)
-                or not label.strip()
-                or len(label) > 80
-                or (
-                    recipient["secondary_label"] is not None
-                    and (
-                        not isinstance(recipient["secondary_label"], str)
-                        or not recipient["secondary_label"].strip()
-                        or len(recipient["secondary_label"]) > 80
-                    )
-                )
-                or recipient["metadata_status"] not in {"ready", "unavailable"}
-                or recipient["kind"] not in {"person", "group"}
-                or any(
-                    not isinstance(recipient[key], bool)
-                    for key in ("configured", "is_default", "available")
-                )
-                or type(recipient["card_count"]) is not int
-                or recipient["card_count"] < 0
-            ):
-                raise PairingError("recipient_response_invalid")
-            cleaned.append(dict(recipient))
-        default = document["default"]
-        if default is not None:
-            if not isinstance(default, dict) or set(default) != {"token", "label", "kind"}:
-                raise PairingError("recipient_response_invalid")
-            match = next(
-                (recipient for recipient in cleaned if recipient["token"] == default["token"]),
-                None,
-            )
-            if (
-                match is None
-                or not match["is_default"]
-                or default["label"] != match["label"]
-                or default["kind"] != match["kind"]
-            ):
-                raise PairingError("recipient_response_invalid")
-        result = {
-            "status": document["status"],
-            "default": default,
-            "proof": dict(proof),
-        }
-        if include_list:
-            result["recipients"] = cleaned
-        return result
-
-    def safe_nfc_state(document, *, include_recipients=True):
-        expected = {
-            "status",
-            "recipients",
-            "mapped_count",
-            "recipient",
-            "remove_tag",
-            "sound_warning",
-        }
-        if not isinstance(document, dict) or set(document) != expected:
-            raise NfcOnboardingError("NFC setup response is invalid")
-        if document["status"] not in {
-            "idle",
-            "waiting",
-            "choose",
-            "already_paired",
-            "success",
-            "unavailable",
-        }:
-            raise NfcOnboardingError("NFC setup response is invalid")
-        recipients = document["recipients"]
-        if not isinstance(recipients, list) or len(recipients) > 20:
-            raise NfcOnboardingError("NFC setup response is invalid")
-        cleaned = []
-        for recipient in recipients:
-            if not isinstance(recipient, dict) or set(recipient) != {
-                "token", "label", "kind", "is_default", "card_count"
-            }:
-                raise NfcOnboardingError("NFC setup response is invalid")
-            if (
-                not isinstance(recipient["token"], str)
-                or not _RECIPIENT_TOKEN.fullmatch(recipient["token"])
-                or not isinstance(recipient["label"], str)
-                or not recipient["label"].strip()
-                or len(recipient["label"]) > 80
-                or recipient["kind"] not in {"person", "group"}
-                or not isinstance(recipient["is_default"], bool)
-                or type(recipient["card_count"]) is not int
-                or recipient["card_count"] < 0
-            ):
-                raise NfcOnboardingError("NFC setup response is invalid")
-            cleaned.append(dict(recipient))
-        selected = document["recipient"]
-        if selected is not None and (
-            not isinstance(selected, dict)
-            or set(selected) != {"label", "kind"}
-            or not isinstance(selected["label"], str)
-            or not selected["label"].strip()
-            or len(selected["label"]) > 80
-            or selected["kind"] not in {"person", "group"}
-        ):
-            raise NfcOnboardingError("NFC setup response is invalid")
-        if (
-            type(document["mapped_count"]) is not int
-            or document["mapped_count"] < 0
-            or not isinstance(document["remove_tag"], bool)
-            or not isinstance(document["sound_warning"], bool)
-        ):
-            raise NfcOnboardingError("NFC setup response is invalid")
-        result = {
-            "status": document["status"],
-            "mapped_count": document["mapped_count"],
-            "recipient": dict(selected) if selected is not None else None,
-            "remove_tag": document["remove_tag"],
-            "sound_warning": document["sound_warning"],
-        }
-        if include_recipients:
-            result["recipients"] = cleaned
-        return result
 
     def handoff(start_response, callback=None, body=None):
         if body is None:
@@ -798,9 +667,9 @@ def create_app(
                 state = reconcile_home() if selected_mode == "HOME" else store.load()
                 return _json_response(safe_state(state))(start_response)
 
-            if method == "GET" and path == "/api/data":
+            if method == "GET" and path == "/api/activity":
                 try:
-                    activity = whatsapp.activity_state()
+                    activity = peer.activity_state()
                 except (OSError, PairingError):
                     raise RequestError("503 Service Unavailable", "Activity is temporarily unavailable") from None
                 return _json_response(activity)(start_response)
@@ -841,22 +710,8 @@ def create_app(
                     )(start_response)
                 return _json_response({"networks": networks})(start_response)
 
-            if method == "GET" and path == "/api/recipients":
-                if selected_mode != "HOME" or store.load()["phase"] != WHATSAPP_READY:
-                    raise RequestError("409 Conflict", "Recipient setup requires linked WhatsApp")
-                return _json_response(
-                    safe_recipient_state(whatsapp.recipient_list())
-                )(start_response)
-
-            if method == "GET" and path == "/api/nfc":
-                if selected_mode != "HOME" or store.load()["phase"] != WHATSAPP_READY:
-                    raise RequestError("409 Conflict", "NFC setup requires linked WhatsApp")
-                recipient_state = safe_recipient_state(whatsapp.recipient_state())
-                if recipient_state["status"] != "complete":
-                    raise RequestError("409 Conflict", "Complete recipient setup first")
-                return _json_response(safe_nfc_state(nfc.status()))(start_response)
-
             if method == "POST" and path == "/wifi/connect":
+                _require_same_origin(environ, expected_origin)
                 if selected_mode != "HOTSPOT":
                     raise RequestError("409 Conflict", "Wi-Fi connection can start in setup mode")
                 document = _form(environ, body_limit)
@@ -885,8 +740,8 @@ def create_app(
                     raise RequestError("400 Bad Request", "Invalid network-change request")
                 if store.load()["phase"] not in {
                     WIFI_ASSOCIATED,
-                    WHATSAPP_PENDING,
-                    WHATSAPP_READY,
+                    PEER_PENDING,
+                    PEER_READY,
                 }:
                     raise RequestError("409 Conflict", "The active network cannot be changed")
                 def delete_after_response():
@@ -898,240 +753,129 @@ def create_app(
 
                 return handoff(start_response, delete_after_response, _CHANGE_HTML)
 
-            if method == "POST" and path == "/whatsapp/pair/start":
+            if method == "POST" and path == "/peer/offer/start":
                 _require_same_origin(environ, expected_origin)
                 if selected_mode != "HOME":
-                    raise RequestError("409 Conflict", "WhatsApp pairing requires home Wi-Fi")
-                document = _form(environ, body_limit)
-                if set(document) != {"phone"}:
-                    raise RequestError("400 Bad Request", "Invalid WhatsApp pairing request")
-                if store.load()["phase"] != WHATSAPP_PENDING:
-                    raise RequestError("409 Conflict", "WhatsApp pairing cannot start now")
+                    raise RequestError("409 Conflict", "Peer pairing requires home Wi-Fi")
+                if _form(environ, body_limit):
+                    raise RequestError("400 Bad Request", "Invalid peer offer request")
+                if store.load()["phase"] != PEER_PENDING:
+                    raise RequestError("409 Conflict", "Peer pairing cannot start now")
                 try:
-                    phone = normalize_phone(document["phone"])
-                    whatsapp.start(phone)
+                    result = peer.start_offer()
                 except PairingError as exc:
-                    if str(exc) == "phone_number_invalid":
-                        raise RequestError(
-                            "400 Bad Request",
-                            "Enter a valid international phone number beginning with +",
-                        ) from exc
-                    if str(exc) == "pairing_already_in_progress":
-                        raise RequestError(
-                            "409 Conflict", "Another WhatsApp pairing attempt is active"
-                        ) from exc
-                    raise RequestError(
-                        "503 Service Unavailable", "WhatsApp pairing is unavailable"
-                    ) from exc
+                    peer_failure(exc)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Peer setup is temporarily unavailable") from None
                 return _json_response(
-                    safe_state(store.load()), "202 Accepted"
+                    safe_peer_state(result, include_phrase=True)
                 )(start_response)
 
-            if method == "POST" and path == "/whatsapp/pair/cancel":
+            if method == "POST" and path == "/peer/offer/cancel":
                 _require_same_origin(environ, expected_origin)
                 if selected_mode != "HOME":
-                    raise RequestError("409 Conflict", "WhatsApp pairing requires home Wi-Fi")
-                document = _form(environ, body_limit)
-                if document:
+                    raise RequestError("409 Conflict", "Peer pairing requires home Wi-Fi")
+                if _form(environ, body_limit):
                     raise RequestError("400 Bad Request", "Invalid pairing cancellation")
-                if store.load()["phase"] != WHATSAPP_PENDING:
-                    raise RequestError("409 Conflict", "WhatsApp pairing is not active")
+                if store.load()["phase"] != PEER_PENDING:
+                    raise RequestError("409 Conflict", "Peer pairing is not active")
                 try:
-                    whatsapp.cancel()
-                except (OSError, PairingError) as exc:
-                    raise RequestError(
-                        "503 Service Unavailable", "WhatsApp pairing is unavailable"
-                    ) from exc
-                return _json_response(safe_state(store.load()))(start_response)
+                    result = peer.cancel()
+                except PairingError as exc:
+                    peer_failure(exc)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Peer setup is temporarily unavailable") from None
+                return _json_response(observe_peer(result))(start_response)
 
-            if method == "POST" and path == "/whatsapp/unlink":
+            if method == "POST" and path == "/peer/unpair":
                 _require_same_origin(environ, expected_origin)
                 if selected_mode != "HOME":
-                    raise RequestError("409 Conflict", "WhatsApp unlink requires home Wi-Fi")
-                document = _form(environ, body_limit)
-                if set(document) != {"confirm"} or document["confirm"] != "unlink":
-                    raise RequestError("400 Bad Request", "Confirm account unlinking")
-                if store.load()["phase"] != WHATSAPP_READY:
-                    raise RequestError("409 Conflict", "WhatsApp is not ready")
+                    raise RequestError("409 Conflict", "Peer unpairing requires home Wi-Fi")
+                if _form(environ, body_limit):
+                    raise RequestError("400 Bad Request", "Invalid peer unpairing request")
+                if store.load()["phase"] not in {PEER_PENDING, PEER_READY}:
+                    raise RequestError("409 Conflict", "Peer unpairing is not available now")
                 try:
-                    state = whatsapp.relink()
-                except (OSError, PairingError) as exc:
-                    raise RequestError(
-                        "503 Service Unavailable", "WhatsApp unlink is unavailable"
-                    ) from exc
-                if state.get("status") != "idle":
-                    raise RequestError(
-                        "409 Conflict", "WhatsApp logout failed; the linked account was preserved"
-                    )
-                store.mark_whatsapp_unlinked()
-                return _json_response(safe_state(store.load()))(start_response)
-
-            if method == "POST" and path in {
-                "/recipients/refresh",
-                "/recipients/select",
-                "/recipients/select-number",
-                "/recipients/add",
-                "/recipients/add-number",
-                "/recipients/remove",
-                "/recipients/default",
-                "/recipients/rename",
-                "/recipients/defer",
-            }:
-                _require_same_origin(environ, expected_origin)
-                if selected_mode != "HOME" or store.load()["phase"] != WHATSAPP_READY:
-                    raise RequestError("409 Conflict", "Recipient setup requires linked WhatsApp")
-                document = _form(environ, body_limit)
-                try:
-                    if path == "/recipients/refresh":
-                        if document:
-                            raise RequestError("400 Bad Request", "Invalid refresh request")
-                        result = whatsapp.recipient_list(refresh=True)
-                    elif path == "/recipients/defer":
-                        if document:
-                            raise RequestError("400 Bad Request", "Invalid defer request")
-                        result = whatsapp.recipient_defer()
-                    elif path in {
-                        "/recipients/select-number",
-                        "/recipients/add-number",
-                    }:
-                        if set(document) not in ({"phone"}, {"phone", "name"}):
-                            raise RequestError(
-                                "400 Bad Request", "Invalid recipient number request"
-                            )
-                        phone = normalize_phone(document["phone"])
-                        operation = {
-                            "/recipients/select-number": whatsapp.recipient_select_phone,
-                            "/recipients/add-number": whatsapp.recipient_add_phone,
-                        }[path]
-                        if "name" in document:
-                            result = operation(phone, document["name"])
-                        else:
-                            result = operation(phone)
-                    elif path == "/recipients/rename":
-                        if set(document) != {"token", "name"} or not _RECIPIENT_TOKEN.fullmatch(
-                            document["token"]
-                        ):
-                            raise RequestError(
-                                "400 Bad Request", "Invalid recipient name request"
-                            )
-                        result = whatsapp.recipient_rename(
-                            document["token"], document["name"]
-                        )
-                    else:
-                        if set(document) != {"token"} or not _RECIPIENT_TOKEN.fullmatch(
-                            document["token"]
-                        ):
-                            raise RequestError("400 Bad Request", "Invalid recipient request")
-                        operation = {
-                            "/recipients/select": whatsapp.recipient_select,
-                            "/recipients/add": whatsapp.recipient_add,
-                            "/recipients/remove": whatsapp.recipient_remove,
-                            "/recipients/default": whatsapp.recipient_default,
-                        }[path]
-                        result = operation(document["token"])
+                    result = safe_peer_state(peer.unpair())
                 except PairingError as exc:
-                    if str(exc) == "phone_number_invalid":
-                        raise RequestError(
-                            "400 Bad Request",
-                            "Enter a valid international number beginning with +",
-                        ) from exc
-                    if str(exc) == "recipient_matches_linked_account":
-                        raise RequestError(
-                            "409 Conflict",
-                            "Choose someone else—the linked WhatsApp account cannot be its own recipient",
-                        ) from exc
-                    if str(exc) == "recipient name is invalid":
-                        raise RequestError(
-                            "400 Bad Request",
-                            "Enter a name of 80 characters or fewer without control characters",
-                        ) from exc
-                    raise RequestError(
-                        "409 Conflict", "Recipient setup could not be updated; refresh and try again"
-                    ) from exc
-                return _json_response(safe_recipient_state(result))(start_response)
+                    peer_failure(exc)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Peer setup is temporarily unavailable") from None
+                if result["status"] != "unpaired":
+                    raise RequestError("409 Conflict", "Peer unpairing did not complete")
+                store.mark_peer_unpaired()
+                return _json_response(result)(start_response)
 
-            if method == "POST" and path in {
-                "/nfc/start",
-                "/nfc/retry",
-                "/nfc/reassign",
-                "/nfc/assign",
-                "/nfc/next",
-                "/nfc/cancel",
-                "/onboarding/complete",
-            }:
+            if method == "POST" and path == "/peer/join":
                 _require_same_origin(environ, expected_origin)
-                if selected_mode != "HOME" or store.load()["phase"] != WHATSAPP_READY:
-                    raise RequestError("409 Conflict", "NFC setup requires linked WhatsApp")
-                recipient_state = safe_recipient_state(whatsapp.recipient_state())
-                if recipient_state["status"] != "complete":
-                    raise RequestError("409 Conflict", "Complete recipient setup first")
+                if selected_mode != "HOME":
+                    raise RequestError("409 Conflict", "Peer pairing requires home Wi-Fi")
                 document = _form(environ, body_limit)
+                if set(document) != {"phrase"} or not document["phrase"]:
+                    raise RequestError("400 Bad Request", "Enter a pairing phrase")
+                if store.load()["phase"] != PEER_PENDING:
+                    raise RequestError("409 Conflict", "Peer pairing cannot start now")
                 try:
-                    if path == "/nfc/assign":
-                        if set(document) != {"token"} or not _RECIPIENT_TOKEN.fullmatch(
-                            document["token"]
-                        ):
-                            raise RequestError("400 Bad Request", "Invalid NFC recipient")
-                        result = nfc.assign(document["token"])
-                    elif path == "/onboarding/complete":
-                        if set(document) != {"intent"} or document["intent"] not in {
-                            "skip",
-                            "done",
-                        }:
-                            raise RequestError("400 Bad Request", "Invalid completion request")
-                        try:
-                            nfc.finish()
-                        except OSError:
-                            pass
-                        except NfcOnboardingError:
-                            if document["intent"] != "skip":
-                                raise
-                        completion_request()
-                        return _json_response(
-                            {"status": "complete"}, "202 Accepted"
-                        )(start_response)
-                    else:
-                        if document:
-                            raise RequestError("400 Bad Request", "Invalid NFC request")
-                        operation = {
-                            "/nfc/start": nfc.start,
-                            "/nfc/retry": nfc.retry,
-                            "/nfc/reassign": nfc.reassign,
-                            "/nfc/next": nfc.next,
-                            "/nfc/cancel": nfc.cancel,
-                        }[path]
-                        result = operation()
-                except NfcOnboardingError as exc:
-                    raise RequestError("409 Conflict", str(exc)) from exc
-                return _json_response(safe_nfc_state(result))(start_response)
+                    result = peer.join(document["phrase"])
+                except PairingError as exc:
+                    peer_failure(exc, joining=True)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Peer setup is temporarily unavailable") from None
+                return _json_response(observe_peer(result))(start_response)
+
+            if method == "POST" and path == "/peer/voice-test":
+                _require_same_origin(environ, expected_origin)
+                if selected_mode != "HOME":
+                    raise RequestError("409 Conflict", "Voice testing requires home Wi-Fi")
+                if _form(environ, body_limit):
+                    raise RequestError("400 Bad Request", "Invalid voice-test request")
+                if store.load()["phase"] != PEER_READY:
+                    raise RequestError("409 Conflict", "Pair a peer before testing voice")
+                try:
+                    # PairingEngine creates or restores this request before it
+                    # reports a paired status, including after worker restart.
+                    result = safe_voice_state(peer.voice_state())
+                except PairingError as exc:
+                    peer_failure(exc)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Voice testing is temporarily unavailable") from None
+                if result["status"] == "unpaired":
+                    raise RequestError("409 Conflict", "Pair a peer before testing voice")
+                return _json_response(result)(start_response)
+
+            if method == "POST" and path == "/peer/complete":
+                _require_same_origin(environ, expected_origin)
+                if selected_mode != "HOME":
+                    raise RequestError("409 Conflict", "Onboarding completion requires home Wi-Fi")
+                if _form(environ, body_limit):
+                    raise RequestError("400 Bad Request", "Invalid completion request")
+                if store.load()["phase"] != PEER_READY:
+                    raise RequestError("409 Conflict", "Finish peer setup before completion")
+                try:
+                    voice_state = safe_voice_state(peer.voice_state())
+                except PairingError as exc:
+                    peer_failure(exc)
+                except OSError:
+                    raise RequestError("503 Service Unavailable", "Voice testing is temporarily unavailable") from None
+                if voice_state["status"] != "complete":
+                    raise RequestError("409 Conflict", "Complete the voice test first")
+                completion_request()
+                return _json_response({"status": "complete"}, "202 Accepted")(start_response)
 
             if path in {
                 "/api/state",
+                "/api/activity",
                 "/api/settings",
                 "/api/ringtone-preview",
                 "/api/networks",
-                "/api/recipients",
-                "/api/nfc",
                 "/wifi/connect",
                 "/wifi/change",
-                "/whatsapp/pair/start",
-                "/whatsapp/pair/cancel",
-                "/whatsapp/unlink",
-                "/recipients/refresh",
-                "/recipients/select",
-                "/recipients/select-number",
-                "/recipients/add",
-                "/recipients/add-number",
-                "/recipients/remove",
-                "/recipients/default",
-                "/recipients/defer",
-                "/nfc/start",
-                "/nfc/retry",
-                "/nfc/reassign",
-                "/nfc/assign",
-                "/nfc/next",
-                "/nfc/cancel",
-                "/onboarding/complete",
+                "/peer/offer/start",
+                "/peer/offer/cancel",
+                "/peer/join",
+                "/peer/unpair",
+                "/peer/voice-test",
+                "/peer/complete",
             }:
                 return _json_response(
                     {"error": "Method not allowed"},
@@ -1141,7 +885,7 @@ def create_app(
             return _json_response({"error": "Not found"}, "404 Not Found")(start_response)
         except RequestError as exc:
             return _json_response({"error": exc.message}, exc.status)(start_response)
-        except (NfcOnboardingError, PairingError, StateError, OSError):
+        except (PairingError, StateError, OSError, TypeError, ValueError):
             return _json_response(
                 {"error": "Onboarding state is unavailable"}, "503 Service Unavailable"
             )(start_response)
@@ -1152,31 +896,18 @@ def create_app(
 def _allowed_methods(path):
     return {
         "/api/state": "GET",
+        "/api/activity": "GET",
         "/api/settings": "GET, PUT",
         "/api/ringtone-preview": "POST",
         "/api/networks": "GET",
-        "/api/recipients": "GET",
-        "/api/nfc": "GET",
         "/wifi/connect": "POST",
         "/wifi/change": "POST",
-        "/whatsapp/pair/start": "POST",
-        "/whatsapp/pair/cancel": "POST",
-        "/whatsapp/unlink": "POST",
-        "/recipients/refresh": "POST",
-        "/recipients/select": "POST",
-        "/recipients/select-number": "POST",
-        "/recipients/add": "POST",
-        "/recipients/add-number": "POST",
-        "/recipients/remove": "POST",
-        "/recipients/default": "POST",
-        "/recipients/defer": "POST",
-        "/nfc/start": "POST",
-        "/nfc/retry": "POST",
-        "/nfc/reassign": "POST",
-        "/nfc/assign": "POST",
-        "/nfc/next": "POST",
-        "/nfc/cancel": "POST",
-        "/onboarding/complete": "POST",
+        "/peer/offer/start": "POST",
+        "/peer/offer/cancel": "POST",
+        "/peer/join": "POST",
+        "/peer/unpair": "POST",
+        "/peer/voice-test": "POST",
+        "/peer/complete": "POST",
     }[path]
 
 

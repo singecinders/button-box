@@ -3,7 +3,6 @@ import sys
 import tempfile
 import types
 import unittest
-from pathlib import Path
 from unittest import mock
 
 gpiozero = types.ModuleType("gpiozero")
@@ -29,52 +28,26 @@ class SendSuccessTests(unittest.TestCase):
             patcher = mock.patch.object(button_send, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for name in ("log", "log_event", "track_sent_for_receipts"):
+        for name in ("log", "log_event"):
             patcher = mock.patch.object(button_send, name)
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_legacy_cue_only_after_successful_send_and_cleanup(self):
-        for code in (1, 0):
-            with self.subTest(returncode=code):
-                path = Path(self.directory.name) / "1000-2.0.wav"
-                path.write_bytes(b"audio")
-                button_send.bind_legacy_job_recipient(str(path), "family@g.us")
-                results = [types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=code, stdout="", stderr="")]
-                with mock.patch.object(button_send.subprocess, "run", side_effect=results) as run:
-                    button_send.send_legacy_outbox_file(path.name)
-                command = run.call_args.args[0]
-                self.assertEqual(command[command.index("--lock-wait") + 1], "0s")
-                self.assertEqual(self.notices.empty(), code != 0)
-                self.assertEqual(path.exists(), code != 0)
-
-    def test_guided_cue_only_after_success_and_outbox_completion(self):
-        job = types.SimpleNamespace(audio_path="sample.wav", recipient="family@g.us", message_id="local-test", flow_kind="reply", duration=2)
-        for code, completion_error in ((1, None), (0, OSError("disk")), (0, None)):
-            with self.subTest(code=code, completion_error=completion_error):
-                store = mock.Mock()
-                store.set_state.return_value = job
-                store.complete.side_effect = completion_error
-                results = [types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=code, stdout="", stderr="")]
-                with mock.patch.object(button_send, "outbox_store", store), mock.patch.object(button_send.subprocess, "run", side_effect=results) as run:
-                    if completion_error:
-                        with self.assertRaises(OSError):
-                            button_send.send_guided_job(job)
-                    else:
-                        button_send.send_guided_job(job)
-                command = run.call_args.args[0]
-                self.assertEqual(command[command.index("--lock-wait") + 1], "0s")
-                self.assertEqual(self.notices.empty(), code != 0 or completion_error is not None)
-
-    def test_presence_and_played_reactions_delegate_without_waiting_for_sync(self):
-        with mock.patch.object(button_send.subprocess, "Popen") as spawn:
-            button_send.presence("recording", "120363000001@g.us")
-            button_send.presence("paused", "120363000001@g.us")
-            button_send.react_played({"chat": "120363000001@g.us", "msgid": "synthetic"})
-        self.assertEqual(spawn.call_count, 3)
-        for call in spawn.call_args_list:
-            command = call.args[0]
-            self.assertEqual(command[command.index("--lock-wait") + 1], "0s")
+    def test_guided_send_delegates_and_logs_pair_scoped_outcome(self):
+        job = types.SimpleNamespace(
+            pair_id="33" * 16,
+            message_id="44" * 16,
+            recipient="22" * 16,
+            flow_kind="reply",
+            duration=2,
+        )
+        for result, expected in (("sent", True), ("retry", False), ("failed", True)):
+            with self.subTest(result=result):
+                sender = mock.Mock()
+                sender.send.return_value = result
+                with mock.patch.object(button_send, "job_sender", sender):
+                    self.assertEqual(button_send.send_guided_job(job), expected)
+                sender.send.assert_called_once_with(job)
 
     def test_cue_waits_until_idle_and_is_played_only_once(self):
         self.notices.put(button_send.time.monotonic())

@@ -6,9 +6,9 @@ from pathlib import Path
 
 
 def setup_activity(events_path):
-    """Read content-free history without opening WhatsApp or mutating setup."""
+    """Read content-free history without opening peer credentials or changing setup."""
     labels = {
-        "sent": "Accepted for sending",
+        "sent": "Stored on peer box",
         "received": "Voice message received",
         "played": "Message played",
         "ring": "Incoming message ring",

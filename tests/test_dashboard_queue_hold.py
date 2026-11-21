@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import threading
@@ -77,15 +78,46 @@ class DashboardQueueHoldTests(unittest.TestCase):
             audio.setsampwidth(2)
             audio.setframerate(8000)
             audio.writeframes(b"\x00\x00" * 8000)
+        pair_id = "33" * 16
+        origin = "22" * 16
+        recipient = "11" * 16
+        message_id = "44" * 16
         Path(str(wav) + ".json").write_text(
             json.dumps(
                 {
+                    "version": 2,
+                    "protocol": "p2p-v1",
+                    "pair_id": pair_id,
+                    "origin_device": origin,
+                    "recipient_device": recipient,
+                    "message_id": message_id,
+                    "reply_to": None,
+                    "created_at": 1,
                     "chat": self.family,
                     "msgid": "message",
                     "sender_jid": "15551234567@s.whatsapp.net",
                     "media_type": "audio",
                 }
             )
+        )
+        key = hashlib.sha256(
+            "\0".join((pair_id, origin, message_id)).encode("ascii")
+        ).hexdigest()
+        record_dir = self.root / "state" / "peer-inbox" / "records"
+        record_dir.mkdir(parents=True, exist_ok=True)
+        (record_dir / f"{key}.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "state": "committed",
+                    "pair_id": pair_id,
+                    "origin_device": origin,
+                    "recipient_device": recipient,
+                    "message_id": message_id,
+                    "queue_file": name,
+                }
+            ),
+            encoding="utf-8",
         )
         Path(dashboard.EVENTS_FILE).write_text(
             json.dumps(

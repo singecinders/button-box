@@ -23,6 +23,8 @@ INITIALIZER_LOCK_PATH = Path("/run/lock/messagebox-init-wifi-onboarding.lock")
 MODE_TRANSITION_LOCK_PATH = Path("/run/lock/messagebox-mode-transition.lock")
 MODE_RECONCILE_PENDING_PATH = Path("/run/messagebox-mode-reconcile.pending")
 
+PEER_SOCKET_PATH = Path("/run/messagebox-peer-pairing/worker.sock")
+PEER_PAIRING_ROOT = Path("/var/lib/messagebox/peer-pairing")
 WHATSAPP_SOCKET_PATH = Path("/run/messagebox-whatsapp-pairing/worker.sock")
 NFC_ONBOARDING_SOCKET_PATH = Path("/run/messagebox-onboarding-nfc/worker.sock")
 WHATSAPP_PAIRING_ROOT = Path("/var/lib/messagebox/whatsapp-pairing")

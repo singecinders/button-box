@@ -223,6 +223,28 @@ class PeerInboxTests(unittest.TestCase):
         self.assertEqual(inbox.accept(metadata(audio), audio, configuration())["status"], "accepted")
         self.assertEqual(len(list(self.queue.glob("*.wav"))), 1)
 
+    def test_received_proof_failure_is_retried_without_duplicate_media(self):
+        events = []
+        attempts = []
+
+        def fail_once(event):
+            attempts.append(event)
+            if len(attempts) == 1:
+                raise OSError("temporary proof storage failure")
+            events.append(event)
+
+        inbox = self.inbox(event_sink=fail_once)
+        audio = b"OggS-test-audio"
+        document = metadata(audio)
+        with self.assertRaises(OSError):
+            inbox.accept(document, audio, configuration())
+        self.assertEqual(len(list(self.queue.glob("*.wav"))), 1)
+        self.assertEqual(inbox.accept(document, audio, configuration())["status"], "accepted")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(inbox.accept(document, audio, configuration())["status"], "accepted")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(len(list(self.queue.glob("*.wav"))), 1)
+
     def test_duplicate_ack_survives_playback_metadata_and_media_pruning(self):
         inbox = self.inbox()
         audio = b"OggS-test-audio"

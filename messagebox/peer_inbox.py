@@ -147,6 +147,7 @@ class PeerInbox:
         run=subprocess.run,
         clock=time.time,
         max_queue_bytes=MAX_QUEUE_BYTES,
+        event_sink=None,
     ):
         self.queue = Path(queue_dir)
         self.state = peer_inbox_state(self.queue) if state_dir is None else Path(state_dir)
@@ -157,6 +158,7 @@ class PeerInbox:
         self.run = run
         self.clock = clock
         self.max_queue_bytes = max_queue_bytes
+        self.event_sink = event_sink
         self._sequence = 0
         self._sequence_lock = threading.Lock()
         for directory in (self.queue, self.records, self.locks, self.incoming):
@@ -451,16 +453,36 @@ class PeerInbox:
     def _after_publication(self, record):
         """Test hook for the crash window before the published tombstone."""
 
+    def _accepted(self, record, metadata):
+        if self.event_sink is not None and not record.get("received_event_recorded"):
+            self.event_sink(
+                {
+                    "type": "received",
+                    "protocol": "p2p-v1",
+                    "pair_id": metadata["pair_id"],
+                    "origin_device": metadata["origin_device"],
+                    "recipient_device": metadata["recipient_device"],
+                    "message_id": metadata["message_id"],
+                    "file": record["queue_file"],
+                    "dur": metadata["duration"],
+                    "ts": self.clock(),
+                }
+            )
+            record = dict(record)
+            record["received_event_recorded"] = True
+            _write_json(self._record_path(_key(record)), record)
+        return acceptance(metadata)
+
     def _finish_publication(self, record, metadata):
         if record["state"] == "published":
-            return acceptance(metadata)
+            return self._accepted(record, metadata)
         # Consumers use the same lock for claim/archive/replay. Do not let a
         # message become playable between publication and its durable tombstone.
         with played_history_lock(self.queue):
             self._publish(record, metadata)
             self._after_publication(record)
-            self._save_record(record, "published")
-        return acceptance(metadata)
+            record = self._save_record(record, "published")
+            return self._accepted(record, metadata)
 
     def accept(self, metadata, audio, configuration):
         metadata = validate_message_metadata(metadata)
@@ -484,7 +506,7 @@ class PeerInbox:
                 record = self._new_record(metadata, key)
                 _write_json(path, record)
             if record["state"] == "published":
-                return acceptance(metadata)
+                return self._accepted(record, metadata)
             if record["state"] == "rejected":
                 raise InboxRejected(record.get("error", "invalid_media"))
 

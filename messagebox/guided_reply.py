@@ -9,9 +9,11 @@ the development machine.
 from __future__ import annotations
 
 import array
+import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import time
 import uuid
@@ -19,6 +21,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+from messagebox.peer_config import PeerStore, validate as validate_peer_configuration
 from messagebox.played_history import played_history_lock
 
 
@@ -61,23 +64,6 @@ def invalid_prompt_files(paths) -> list[str]:
         except (OSError, EOFError, ValueError, wave.Error):
             invalid.append(path)
     return invalid
-
-
-def voice_send_command(wacli_bin: str, ogg_path: str, recipient: str, lock_wait: str) -> list[str]:
-    if not recipient:
-        raise ValueError("recipient is required")
-    return [
-        wacli_bin,
-        "send",
-        "voice",
-        "--file",
-        ogg_path,
-        "--to",
-        recipient,
-        "--lock-wait",
-        lock_wait,
-        "--json",
-    ]
 
 
 def claim_inbox_file(queue_dir: str, filename: str) -> Path:
@@ -284,6 +270,7 @@ def _fsync_dir(path: Path) -> None:
 def _write_json_atomic(path: Path, payload: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
         json.dump(payload, handle, sort_keys=True)
         handle.flush()
         os.fsync(handle.fileno())
@@ -296,18 +283,35 @@ class OutboxJob:
     message_id: str
     path: Path
     audio_path: Path
+    pair_id: str
+    origin_device: str
     recipient: str
+    reply_to: str | None
     flow_kind: str
     duration: float
+    created_at: float
+    audio_sha256: str
+    session_id: str | None
     state: str
 
 
 class OutboxStore:
-    """Crash-aware jobs whose recipient is always persisted with the audio."""
+    """Crash-aware jobs bound to one exact pair generation and audio payload."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, *, peer_store=None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.peer_store = peer_store or PeerStore()
+
+    @staticmethod
+    def _identifier(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value, re.ASCII)
+
+    def _configuration(self, configuration):
+        document = self.peer_store.load() if configuration is None else configuration
+        if document is None:
+            raise ValueError("peer is not configured")
+        return validate_peer_configuration(document)
 
     def approve(
         self,
@@ -316,31 +320,69 @@ class OutboxStore:
         flow_kind: str,
         duration: float,
         message_id: str | None = None,
+        *,
+        reply_to=None,
+        configuration=None,
+        session_id=None,
     ) -> OutboxJob:
-        if not recipient:
-            raise ValueError("recipient is required")
+        configuration = self._configuration(configuration)
+        if recipient != configuration["peer_device"]:
+            raise ValueError("recipient does not match the configured peer")
+        if flow_kind not in {"standalone", "reply"}:
+            raise ValueError("flow kind is invalid")
+        if reply_to is not None and not self._identifier(reply_to):
+            raise ValueError("reply target is invalid")
+        if session_id is not None and (
+            not isinstance(session_id, str)
+            or not 1 <= len(session_id) <= 128
+            or any(ord(character) < 32 for character in session_id)
+        ):
+            raise ValueError("session id is invalid")
+        duration = round(float(duration), 3)
+        if not math.isfinite(duration) or not 0 < duration <= 120:
+            raise ValueError("recording duration is invalid")
         mid = message_id or uuid.uuid4().hex
+        if not self._identifier(mid):
+            raise ValueError("message id is invalid")
+        digest = hashlib.sha256()
+        with open(source_wav, "rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+        audio_sha256 = digest.hexdigest()
         final_dir = self.root / f"{mid}.job"
         if final_dir.exists():
             existing = self.load(final_dir)
-            if existing.recipient != recipient:
-                raise ValueError("message id already bound to a different recipient")
+            if (
+                existing.recipient != recipient
+                or existing.pair_id != configuration["pair_id"]
+                or existing.origin_device != configuration["local_device"]
+                or existing.reply_to != reply_to
+                or existing.audio_sha256 != audio_sha256
+                or existing.session_id != session_id
+            ):
+                raise ValueError("message id is already bound to different content")
             return existing
         tmp_dir = self.root / f".{mid}.tmp"
         tmp_dir.mkdir(mode=0o700)
         audio = tmp_dir / "audio.wav"
         shutil.copyfile(source_wav, audio)
+        os.chmod(audio, 0o600)
         with open(audio, "rb") as handle:
             os.fsync(handle.fileno())
         payload = {
-            "version": 1,
+            "version": 2,
             "message_id": mid,
+            "pair_id": configuration["pair_id"],
+            "origin_device": configuration["local_device"],
             "recipient": recipient,
+            "reply_to": reply_to,
             "flow_kind": flow_kind,
-            "duration": round(float(duration), 3),
-            "state": "pending",
+            "duration": duration,
+            "state": "approving" if session_id is not None else "pending",
+            "session_id": session_id,
             "created_at": time.time(),
             "attempts": 0,
+            "audio_sha256": audio_sha256,
         }
         _write_json_atomic(tmp_dir / "job.json", payload)
         _fsync_dir(tmp_dir)
@@ -351,14 +393,67 @@ class OutboxStore:
     def load(self, job_dir: Path) -> OutboxJob:
         with open(job_dir / "job.json", encoding="utf-8") as handle:
             data = json.load(handle)
+        required = {
+            "version",
+            "message_id",
+            "pair_id",
+            "origin_device",
+            "recipient",
+            "reply_to",
+            "flow_kind",
+            "duration",
+            "state",
+            "created_at",
+            "attempts",
+            "audio_sha256",
+            "session_id",
+        }
+        if not isinstance(data, dict) or not required <= set(data) <= required | {"updated_at"}:
+            raise ValueError("outbox job has an invalid schema")
+        if data["version"] != 2 or job_dir.name != f"{data['message_id']}.job":
+            raise ValueError("outbox job is unsupported")
+        for field in ("message_id", "pair_id", "origin_device", "recipient"):
+            if not self._identifier(data[field]):
+                raise ValueError("outbox job identity is invalid")
+        if data["reply_to"] is not None and not self._identifier(data["reply_to"]):
+            raise ValueError("outbox reply target is invalid")
+        if data["flow_kind"] not in {"standalone", "reply"}:
+            raise ValueError("outbox flow is invalid")
+        if data["state"] not in {"approving", "pending", "sending", "failed"}:
+            raise ValueError("outbox state is invalid")
+        duration = float(data["duration"])
+        created_at = float(data["created_at"])
+        if not math.isfinite(duration) or not 0 < duration <= 120:
+            raise ValueError("outbox duration is invalid")
+        if not math.isfinite(created_at) or created_at < 0:
+            raise ValueError("outbox creation time is invalid")
+        if type(data["attempts"]) is not int or data["attempts"] < 0:
+            raise ValueError("outbox attempts are invalid")
+        if not re.fullmatch(r"[0-9a-f]{64}", data["audio_sha256"], re.ASCII):
+            raise ValueError("outbox audio digest is invalid")
+        session_id = data["session_id"]
+        if session_id is not None and (
+            not isinstance(session_id, str)
+            or not 1 <= len(session_id) <= 128
+            or any(ord(character) < 32 for character in session_id)
+        ):
+            raise ValueError("outbox session id is invalid")
+        if data["state"] == "approving" and session_id is None:
+            raise ValueError("approving job lacks a session id")
         return OutboxJob(
             message_id=data["message_id"],
             path=job_dir,
             audio_path=job_dir / "audio.wav",
+            pair_id=data["pair_id"],
+            origin_device=data["origin_device"],
             recipient=data["recipient"],
+            reply_to=data["reply_to"],
             flow_kind=data["flow_kind"],
-            duration=float(data.get("duration") or 0),
-            state=data.get("state", "pending"),
+            duration=duration,
+            created_at=created_at,
+            audio_sha256=data["audio_sha256"],
+            session_id=session_id,
+            state=data["state"],
         )
 
     def jobs(self, states: tuple[str, ...] = ("pending",)) -> list[OutboxJob]:
@@ -383,28 +478,35 @@ class OutboxStore:
         _write_json_atomic(meta, data)
         return self.load(job.path)
 
+    def activate(self, job: OutboxJob) -> OutboxJob:
+        """Make a guided job sendable only after its approval proof succeeds."""
+        if job.state == "pending":
+            return job
+        if job.state != "approving":
+            raise ValueError("only an approved pending job can be activated")
+        return self.set_state(job, "pending")
+
     def complete(self, job: OutboxJob) -> None:
         shutil.rmtree(job.path)
         _fsync_dir(self.root)
 
     def recover_startup(self) -> list[str]:
-        """Remove unapproved staging and quarantine crash-ambiguous sends.
-
-        A job in ``sending`` may already have reached WhatsApp.  Retrying it
-        could duplicate a child's message, so it becomes ``uncertain`` for a
-        parent to inspect instead of being sent automatically.
-        """
-        uncertain = []
+        """Retry interrupted sends with IDs the receiver deduplicates."""
         for path in self.root.glob(".*.tmp"):
             if path.is_dir():
                 shutil.rmtree(path)
             else:
                 path.unlink()
+        for job in self.jobs(states=("approving",)):
+            # There is no durable approval proof for this recording. Keep it
+            # for attention, but never let a repeated session send it blindly.
+            self.set_state(job, "failed")
+        recovered = []
         for job in self.jobs(states=("sending",)):
-            self.set_state(job, "uncertain")
-            uncertain.append(job.message_id)
+            self.set_state(job, "pending")
+            recovered.append(job.message_id)
         _fsync_dir(self.root)
-        return uncertain
+        return recovered
 
 
 class GuidedSession:
@@ -415,10 +517,11 @@ class GuidedSession:
     Only ``wait_for_approval`` and ``play_warning_for_approval`` can approve.
     """
 
-    def __init__(self, io, outbox: OutboxStore, event):
+    def __init__(self, io, outbox: OutboxStore, event, *, peer_configuration=None):
         self.io = io
         self.outbox = outbox
         self.event = event
+        self.peer_configuration = peer_configuration
 
     def run(
         self,
@@ -430,6 +533,7 @@ class GuidedSession:
         delete_warning_path: str,
         not_sent_path: str,
         incoming_path: str | None = None,
+        reply_to: str | None = None,
         session_id: str | None = None,
         auto_record_after_incoming: bool = True,
     ) -> str:
@@ -461,6 +565,9 @@ class GuidedSession:
                 recipient,
                 flow_kind,
                 recording.duration,
+                reply_to=reply_to,
+                configuration=self.peer_configuration,
+                session_id=session_id,
             )
             self.event(
                 "guided_approved",
@@ -469,6 +576,7 @@ class GuidedSession:
                 flow=flow_kind,
                 duration=recording.duration,
             )
+            self.outbox.activate(job)
             self.io.delete(recording.path)
             return "approved"
         self.io.play_ordinary(not_sent_path)

@@ -9,10 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from messagebox.contacts import ContactError, ContactStore
 from messagebox.onboarding.paths import ONBOARDING_ENABLED_PATH
-from messagebox.onboarding.recipients import VOICE_REQUEST_FILE
-from messagebox.runtime_paths import CONTACTS_FILE
+from messagebox.onboarding.peer_setup import PeerSetup, VOICE_REQUEST_FILE
+from messagebox.peer_config import PEER_FILE, PeerStore
 
 
 VOICE_TARGET = "messagebox-onboarding-voice.target"
@@ -29,7 +28,7 @@ def requested(path=None):
     return True
 
 
-def main(*, run=subprocess.run):
+def main(*, run=subprocess.run, peer_store=None, peer_setup=None):
     if os.geteuid() != 0:
         raise RuntimeError("voice gate requires root")
     if not Path(ONBOARDING_ENABLED_PATH).is_file():
@@ -39,19 +38,25 @@ def main(*, run=subprocess.run):
     if not request_path.exists():
         run(["systemctl", "stop", VOICE_TARGET], check=True)
         return 0
-    if not requested(request_path):
+    try:
+        if not requested(request_path):
+            raise RuntimeError("voice request is invalid")
+        configuration = (peer_store or PeerStore(PEER_FILE)).load()
+        if configuration is None:
+            raise RuntimeError("voice gate requires a configured peer")
+        voice_state = (peer_setup or PeerSetup()).public_state_for(configuration)
+        if voice_state.get("status") not in {"testing", "complete"}:
+            raise RuntimeError("voice gate requires proof for the current peer")
+        run(["systemctl", "start", VOICE_TARGET], check=True)
         return 0
-    document = ContactStore(CONTACTS_FILE).load()
-    default = document["default_recipient"]
-    if default is None or default not in document["contacts"]:
-        raise RuntimeError("voice gate requires a valid default recipient")
-    run(["systemctl", "start", VOICE_TARGET], check=True)
-    return 0
+    except Exception:
+        run(["systemctl", "stop", VOICE_TARGET], check=False)
+        raise
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ContactError, OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
         print(f"voice gate: {exc}", file=sys.stderr)
         raise SystemExit(1)

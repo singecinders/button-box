@@ -164,6 +164,31 @@ class PeerJobSenderTests(unittest.TestCase):
         self.assertEqual(len(self.client.calls), 1)
         self.assertTrue(self.receipts.is_tracked(configuration(), MESSAGE_ID))
 
+    def test_acceptance_proof_failure_precedes_completion_and_retries(self):
+        calls = []
+
+        def fail_once(job):
+            calls.append(job.message_id)
+            if len(calls) == 1:
+                raise OSError("proof storage unavailable")
+
+        sender = PeerJobSender(
+            self.outbox,
+            self.client,
+            self.receipts,
+            temporary_dir=Path(self.temporary.name) / "tmp",
+            converter=self.converter,
+            acceptance_event=fail_once,
+        )
+        self.assertEqual(sender.send(self.job), "retry")
+        self.assertFalse(self.outbox.completed)
+        self.assertEqual(len(self.client.calls), 1)
+        self.job_path.write_text("job")
+        self.assertEqual(sender.send(self.job), "sent")
+        self.assertEqual(len(self.client.calls), 2)
+        self.assertEqual(calls, [MESSAGE_ID, MESSAGE_ID])
+        self.assertTrue(self.outbox.completed)
+
     def test_origin_mismatch_is_rejected_before_conversion_or_network(self):
         self.job.origin_device = PEER_DEVICE
         converted = []

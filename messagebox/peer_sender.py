@@ -59,6 +59,7 @@ class PeerJobSender:
         temporary_dir=RUNTIME_DIR / "guided-reply-tmp",
         converter=convert_to_opus,
         success_cue=None,
+        acceptance_event=None,
     ):
         self.outbox = outbox
         self.client = client
@@ -66,6 +67,7 @@ class PeerJobSender:
         self.temporary_dir = Path(temporary_dir)
         self.converter = converter
         self.success_cue = success_cue or (lambda: None)
+        self.acceptance_event = acceptance_event or (lambda job: None)
 
     def _failed(self, job):
         self.outbox.set_state(job, "failed", increment_attempts=True)
@@ -129,6 +131,10 @@ class PeerJobSender:
         finally:
             ogg.unlink(missing_ok=True)
 
+        try:
+            self.acceptance_event(job)
+        except (OSError, ValueError, TypeError):
+            return self._retry(job)
         try:
             self.outbox.complete(job)
         except OSError:

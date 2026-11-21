@@ -166,17 +166,24 @@ class PeerStore:
         self.lock_path = self.path.with_name(f".{self.path.name}.lock")
 
     @contextmanager
-    def _locked(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
-        flags |= getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(self.lock_path, flags, 0o600)
-        with os.fdopen(descriptor, "r+b") as lock:
+    def _locked(self, *, read_only=False):
+        if not read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        flags = os.O_RDONLY if read_only else os.O_RDWR | os.O_CREAT
+        flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(self.lock_path, flags, 0o600)
+        except FileNotFoundError as exc:
+            if read_only:
+                raise PeerConfigError("peer configuration lock is unavailable") from exc
+            raise
+        with os.fdopen(descriptor, "rb" if read_only else "r+b") as lock:
             metadata = os.fstat(lock.fileno())
             if not stat.S_ISREG(metadata.st_mode):
                 raise PeerConfigError("peer configuration lock is unsafe")
-            os.fchmod(lock.fileno(), 0o600)
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if not read_only:
+                os.fchmod(lock.fileno(), 0o600)
+            fcntl.flock(lock.fileno(), fcntl.LOCK_SH if read_only else fcntl.LOCK_EX)
             try:
                 yield
             finally:
@@ -188,9 +195,10 @@ class PeerStore:
             flags |= getattr(os, "O_NONBLOCK", 0)
             descriptor = os.open(self.path, flags)
             with os.fdopen(descriptor, "r", encoding="utf-8") as source:
-                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                metadata = os.fstat(source.fileno())
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 16384:
                     raise PeerConfigError("peer configuration is not a regular file")
-                document = json.load(source)
+                document = json.loads(source.read(16385))
         except FileNotFoundError:
             return None
         except (OSError, UnicodeError, ValueError) as exc:
@@ -198,8 +206,19 @@ class PeerStore:
         return validate(document)
 
     def load(self):
-        with self._locked():
+        if not self.path.exists() and not self.path.is_symlink():
+            return None
+        with self._locked(read_only=True):
             return self._read()
+
+    @contextmanager
+    def read_lock(self):
+        """Hold the shared generation lock across a validation/activation transaction."""
+        if not self.path.exists() and not self.path.is_symlink():
+            yield
+            return
+        with self._locked(read_only=True):
+            yield
 
     def _write(self, document):
         document = validate(document)
