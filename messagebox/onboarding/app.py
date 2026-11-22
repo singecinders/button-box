@@ -428,6 +428,9 @@ def create_app(
                 document.get("peer_label"), required=status == "paired"
             ),
         }
+        offer_id = document.get("offer_id")
+        if status == "offer" and isinstance(offer_id, str) and len(offer_id) == 64:
+            result["offer_id"] = offer_id
         if status != "paired" and result["peer_label"] is not None:
             raise PairingError("pairing_response_invalid")
         if include_phrase:

@@ -14,12 +14,6 @@ CONTROL_CASES = {
     "skip-link": ["BB-LAYOUT-01"],
     "copy-box-id": ["BB-LAYOUT-01"],
     "owner-community": ["BB-LAYOUT-01"],
-    "manual-default-name": ["BB-RECIP-11"],
-    "manual-allow-name": ["BB-RECIP-11"],
-    "change-test-recipient": ["BB-RECIP-01"],
-    "nfc-allow-phone": ["BB-RECIP-05", "BB-RECIP-06"],
-    "nfc-allow-name": ["BB-RECIP-11"],
-    "allow-nfc-recipient": ["BB-RECIP-05", "BB-NFC-03"],
     "nav-home": ["BB-NAV-01"],
     "nav-setup": ["BB-NAV-01"],
     "nav-settings": ["BB-NAV-01"],
@@ -43,21 +37,14 @@ CONTROL_CASES = {
     "quiet-start": ["BB-SET-02", "BB-VOICE-02"],
     "quiet-end": ["BB-SET-02", "BB-VOICE-02"],
     "timezone": ["BB-SET-02", "BB-VOICE-02"],
-    "nfc-beep": ["BB-SET-02", "BB-NFC-03"],
     "save-settings": ["BB-SET-01", "BB-SET-02"],
     "advanced-connections-setup": ["BB-SETUP-01"],
-    "advanced-recipients-setup": ["BB-SETUP-01"],
-    "manage-whatsapp": ["BB-NAV-02", "BB-WA-01"],
-    "manage-recipients": ["BB-NAV-03"],
+    "manage-peer": ["BB-PEER-01"],
     "new-wifi-name": ["BB-WIFI-04"],
     "new-wifi-security-protected": ["BB-WIFI-04"],
     "new-wifi-security-open": ["BB-WIFI-04"],
     "new-wifi-password": ["BB-WIFI-04"],
     "change-wifi-submit": ["BB-WIFI-04"],
-    "listener-jid": ["BB-ADV-01"],
-    "listener-name": ["BB-ADV-01"],
-    "listener-clip": ["BB-ADV-01"],
-    "save-listener-profile": ["BB-ADV-01"],
     "scan-again": ["BB-WIFI-01"],
     "ssid": ["BB-WIFI-01", "BB-WIFI-02"],
     "wifi-security-protected": ["BB-WIFI-01", "BB-WIFI-02"],
@@ -66,42 +53,20 @@ CONTROL_CASES = {
     "copy-setup-url": ["BB-WIFI-03"],
     "connect-wifi": ["BB-WIFI-02"],
     "checking-recheck": ["BB-WIFI-02"],
-    "whatsapp-phone": ["BB-WA-02"],
-    "start-whatsapp-pairing": ["BB-WA-02"],
-    "copy-pairing-code": ["BB-WA-02"],
-    "cancel-pairing": ["BB-WA-02"],
-    "cancel-progress": ["BB-WA-02"],
-    "retry-pairing": ["BB-WA-02"],
-    "continue-recipients": ["BB-RECIP-01"],
-    "show-unlink": ["BB-WA-03"],
-    "confirm-whatsapp-unlink": ["BB-WA-03"],
-    "keep-account": ["BB-WA-03"],
-    "manual-default-phone": ["BB-RECIP-01", "BB-RECIP-02", "BB-RECIP-06"],
-    "choose-manual-default": ["BB-RECIP-01", "BB-RECIP-02", "BB-RECIP-06"],
-    "refresh-recipients": ["BB-RECIP-03"],
-    "defer-recipients": ["BB-RECIP-04"],
-    "resume-recipients": ["BB-RECIP-04"],
-    "open-recipient-manager": ["BB-NAV-03"],
-    "manual-allow-phone": ["BB-RECIP-05", "BB-RECIP-06"],
-    "allow-manual-recipient": ["BB-RECIP-05", "BB-RECIP-06"],
-    "manager-refresh": ["BB-RECIP-03"],
-    "continue-nfc": ["BB-NFC-01", "BB-NFC-03"],
-    "unpair-presented-nfc": ["BB-NFC-03"],
-    "cancel-runtime-nfc": ["BB-NFC-03"],
-    "back-from-nfc": ["BB-NFC-01"],
-    "finish-nfc": ["BB-NFC-01"],
-    "cancel-nfc-tag": ["BB-NFC-01", "BB-NFC-03"],
-    "keep-nfc-pairing": ["BB-NFC-03"],
-    "reassign-nfc": ["BB-NFC-03"],
-    "cancel-mapped-tag": ["BB-NFC-01", "BB-NFC-03"],
-    "pair-another-nfc": ["BB-NFC-03"],
-    "done-nfc": ["BB-NFC-01", "BB-NFC-03"],
-    "retry-nfc": ["BB-NFC-01"],
-    "skip-unavailable-nfc": ["BB-NFC-01"],
-    "back-from-unavailable": ["BB-NFC-01"],
     "failure-recheck": ["BB-WIFI-02"],
     "try-again": ["BB-WIFI-02"],
     "reset-failed-network": ["BB-WIFI-02"],
+    "create-offer": ["BB-PEER-01"],
+    "show-join": ["BB-PEER-01"],
+    "unpair-peer": ["BB-PEER-03"],
+    "copy-pairing-phrase": ["BB-PEER-02"],
+    "cancel-offer": ["BB-PEER-02"],
+    "pairing-phrase-input": ["BB-PEER-01"],
+    "join-peer": ["BB-PEER-01"],
+    "cancel-join": ["BB-PEER-01"],
+    "start-voice-test": ["BB-VOICE-01"],
+    "complete-setup": ["BB-VOICE-01"],
+    "finish-setup": ["BB-VOICE-01"],
 }
 
 
@@ -112,7 +77,7 @@ class InteractiveParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        if tag not in {"a", "button", "input", "select"}:
+        if tag not in {"a", "button", "input", "select", "textarea"}:
             return
         if tag == "input" and attributes.get("type") == "hidden":
             return
@@ -141,6 +106,11 @@ class DashboardControlCoverageTests(unittest.TestCase):
         case_ids = set(re.findall(r"^\| (BB-[A-Z]+-[0-9]+) \|", MATRIX.read_text(encoding="utf-8"), re.MULTILINE))
         self.assertTrue(dynamic_ids)
         self.assertFalse(dynamic_ids - case_ids)
+
+    def test_active_frontend_has_no_legacy_transport_or_recipient_controls(self):
+        source = INDEX.read_text(encoding="utf-8") + APP.read_text(encoding="utf-8")
+        for legacy in ("whatsapp", "wacli", "recipients/", "/nfc", "listener-jid"):
+            self.assertNotIn(legacy, source.casefold())
 
 
 if __name__ == "__main__":

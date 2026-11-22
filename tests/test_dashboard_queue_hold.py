@@ -9,6 +9,7 @@ from unittest import mock
 
 
 import messagebox.dashboard.app as dashboard
+from messagebox.peer_config import PeerStore, new_configuration
 from messagebox.played_history import archive_played_file, played_history_lock
 
 
@@ -31,25 +32,38 @@ class DashboardQueueHoldTests(unittest.TestCase):
                 "TRASH_DIR",
                 "PLAYED_DIR",
                 "EVENTS_FILE",
-                "CONTACTS_FILE",
-                "LISTENED_DIR",
+                "PEER_FILE",
+                "PEER_RECEIPTS_DIR",
                 "OUTBOX_DIR",
                 "RING_REQUEST_FILE",
             )
         }
-        self.family = "120363000001@g.us"
+        self.pair_id = "33" * 16
+        self.origin = "22" * 16
+        self.recipient = "11" * 16
+        self.message_id = "44" * 16
+        self.configuration = new_configuration(
+            local_device=self.recipient,
+            peer_device=self.origin,
+            local_node={"id": "local-node", "address": "100.64.0.2"},
+            peer_node={"id": "peer-node", "address": "100.64.0.1"},
+            peer_label="Family",
+            paired_at=1,
+            pair_id=self.pair_id,
+            secret="55" * 32,
+        )
         dashboard.QUEUE_DIR = str(self.queue)
         dashboard.HOLD_DIR = str(self.hold)
         dashboard.TRASH_DIR = str(self.trash)
         dashboard.PLAYED_DIR = str(self.played)
         dashboard.EVENTS_FILE = str(self.root / "events.jsonl")
-        dashboard.CONTACTS_FILE = self.root / "contacts.json"
-        dashboard.LISTENED_DIR = str(self.root / "listened")
+        dashboard.PEER_FILE = self.root / "peer.json"
+        dashboard.PEER_RECEIPTS_DIR = self.root / "listened"
         dashboard.OUTBOX_DIR = str(self.root / "outbox")
         dashboard.RING_REQUEST_FILE = str(self.root / "ring-request")
         dashboard.PUBLIC_MESSAGES.clear()
         dashboard.PUBLIC_MESSAGE_REVERSE.clear()
-        dashboard.contacts_store().add_contact(self.family, "Family")
+        PeerStore(dashboard.PEER_FILE).create(self.configuration)
 
     def tearDown(self):
         for name, value in self.originals.items():
@@ -78,30 +92,24 @@ class DashboardQueueHoldTests(unittest.TestCase):
             audio.setsampwidth(2)
             audio.setframerate(8000)
             audio.writeframes(b"\x00\x00" * 8000)
-        pair_id = "33" * 16
-        origin = "22" * 16
-        recipient = "11" * 16
-        message_id = "44" * 16
         Path(str(wav) + ".json").write_text(
             json.dumps(
                 {
                     "version": 2,
                     "protocol": "p2p-v1",
-                    "pair_id": pair_id,
-                    "origin_device": origin,
-                    "recipient_device": recipient,
-                    "message_id": message_id,
+                    "pair_id": self.pair_id,
+                    "origin_device": self.origin,
+                    "recipient_device": self.recipient,
+                    "message_id": self.message_id,
                     "reply_to": None,
                     "created_at": 1,
-                    "chat": self.family,
-                    "msgid": "message",
-                    "sender_jid": "15551234567@s.whatsapp.net",
-                    "media_type": "audio",
+                    "received_at": 1,
+                    "media_type": "ogg-opus",
                 }
             )
         )
         key = hashlib.sha256(
-            "\0".join((pair_id, origin, message_id)).encode("ascii")
+            "\0".join((self.pair_id, self.origin, self.message_id)).encode("ascii")
         ).hexdigest()
         record_dir = self.root / "state" / "peer-inbox" / "records"
         record_dir.mkdir(parents=True, exist_ok=True)
@@ -110,10 +118,10 @@ class DashboardQueueHoldTests(unittest.TestCase):
                 {
                     "version": 1,
                     "state": "committed",
-                    "pair_id": pair_id,
-                    "origin_device": origin,
-                    "recipient_device": recipient,
-                    "message_id": message_id,
+                    "pair_id": self.pair_id,
+                    "origin_device": self.origin,
+                    "recipient_device": self.recipient,
+                    "message_id": self.message_id,
                     "queue_file": name,
                 }
             ),
@@ -123,10 +131,14 @@ class DashboardQueueHoldTests(unittest.TestCase):
             json.dumps(
                 {
                     "type": "received",
+                    "protocol": "p2p-v1",
                     "ts": 1.0,
                     "file": name,
-                    "chat": self.family,
-                    "sender": "Mommy",
+                    "pair_id": self.pair_id,
+                    "origin_device": self.origin,
+                    "recipient_device": self.recipient,
+                    "message_id": self.message_id,
+                    "dur": 1.0,
                 }
             )
             + "\n"
@@ -171,7 +183,7 @@ class DashboardQueueHoldTests(unittest.TestCase):
         data = dashboard.build_data()
         self.assertEqual(data["queue"], [])
         self.assertEqual(len(data["hold"]), 1)
-        self.assertEqual(data["hold"][0]["sender"], "Mommy")
+        self.assertEqual(data["hold"][0]["sender"], "Family")
         self.assertEqual(data["hold"][0]["chat"], "Family")
 
         hold_token = data["hold"][0]["token"]
@@ -180,6 +192,83 @@ class DashboardQueueHoldTests(unittest.TestCase):
         self.assertTrue(sidecar.exists())
         self.assertFalse((self.hold / wav.name).exists())
         self.assertEqual(dashboard.list_wavs(str(self.queue))[0]["file"], wav.name)
+
+    def test_build_data_uses_pair_scoped_events_and_pending_receipts(self):
+        self.make_message()
+        with Path(dashboard.EVENTS_FILE).open("a", encoding="utf-8") as output:
+            output.write(
+                json.dumps(
+                    {
+                        "type": "sent",
+                        "ts": 2.0,
+                        "pair_id": self.pair_id,
+                        "target": self.origin,
+                        "message_id": self.message_id,
+                        "dur": 1.0,
+                    }
+                )
+                + "\n"
+            )
+            output.write(
+                json.dumps(
+                    {
+                        "type": "listen_receipt",
+                        "ts": 3.0,
+                        "listener": "Family",
+                        "pair_id": self.pair_id,
+                        "message_id": self.message_id,
+                    }
+                )
+                + "\n"
+            )
+            output.write(
+                json.dumps(
+                    {
+                        "type": "received",
+                        "ts": 4.0,
+                        "file": "legacy.wav",
+                        "chat": "private-legacy-chat",
+                    }
+                )
+                + "\n"
+            )
+        receipts = dashboard.peer_receipt_store()
+        self.assertTrue(
+            receipts.track_sent(self.configuration, self.message_id, sent_at=1)
+        )
+        self.assertEqual(
+            receipts.ingest_played(
+                {
+                    "version": 1,
+                    "pair_id": self.pair_id,
+                    "origin_device": self.origin,
+                    "recipient_device": self.recipient,
+                    "message_id": self.message_id,
+                    "played_at": 3.0,
+                },
+                self.configuration,
+                fallback_clip="fallback.wav",
+            ),
+            "created",
+        )
+
+        data = dashboard.build_data()
+
+        self.assertEqual(data["cards"]["sent_total"], 1)
+        self.assertEqual(data["cards"]["recv_total"], 1)
+        self.assertEqual(data["cards"]["listened"], 1)
+        self.assertEqual(data["cards"]["listened_pending"], 1)
+        self.assertEqual(data["by_chat_in"], [("Family", 1)])
+        self.assertEqual(data["by_chat_out"], [("Family", 1)])
+        rendered = json.dumps(data)
+        for private in (
+            self.pair_id,
+            self.origin,
+            self.recipient,
+            self.message_id,
+            "private-legacy-chat",
+        ):
+            self.assertNotIn(private, rendered)
 
     def test_dashboard_move_waits_for_replay_history_transition(self):
         wav = self.make_message()
@@ -265,9 +354,9 @@ class DashboardQueueHoldTests(unittest.TestCase):
         data = dashboard.build_data()
         self.assertEqual(
             [item["media_kind"] for item in data["recently_played"]],
-            ["video_soundtrack", "voice_message"],
+            ["voice_message", "voice_message"],
         )
-        self.assertEqual(data["recently_played"][0]["sender"], "Mommy")
+        self.assertEqual(data["recently_played"][0]["sender"], "Family")
         self.assertEqual(data["recently_played"][0]["chat"], "Family")
         self.assertEqual(data["recently_played"][0]["ts"], 2_000_000_001)
         self.assertNotIn("file", data["recently_played"][0])
@@ -294,8 +383,9 @@ class DashboardQueueHoldTests(unittest.TestCase):
         queued_metadata = json.loads(
             Path(f"{queued}.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(queued_metadata["chat"], self.family)
-        self.assertEqual(queued_metadata["msgid"], "message")
+        self.assertEqual(queued_metadata["pair_id"], self.pair_id)
+        self.assertEqual(queued_metadata["origin_device"], self.origin)
+        self.assertEqual(queued_metadata["message_id"], self.message_id)
         self.assertEqual(queued_metadata["replay_history_file"], newer.name)
 
         dashboard.PUBLIC_MESSAGES.clear()
@@ -306,9 +396,43 @@ class DashboardQueueHoldTests(unittest.TestCase):
             ["voice_message"],
         )
         self.assertEqual(len(refreshed["queue"]), 1)
-        self.assertEqual(refreshed["queue"][0]["sender"], "Mommy")
+        self.assertEqual(refreshed["queue"][0]["sender"], "Family")
         self.assertEqual(refreshed["queue"][0]["chat"], "Family")
         self.assertFalse(refreshed["queue"][0]["sender"].startswith("?"))
+
+    def test_replay_identity_survives_archival_and_pair_generation_change(self):
+        archived = self.archive_message("1000-original.wav", played_at=2_000_000_000)
+        self.assertEqual(self.post(f"/api/requeue?f={self.token('played', archived.name)}")["code"], 200)
+        replay = next(self.queue.glob("*.wav"))
+        reply_id = "77" * 16
+        for event in (
+            {"type": "guided_session_started", "ts": 2_000_000_010, "session_id": "replay-session", "flow": "reply", "source_file": replay.name, "source_pair_id": self.pair_id, "source_origin_device": self.origin, "source_message_id": self.message_id, "source_received_at": 1},
+            {"type": "guided_inbound_played", "ts": 2_000_000_011, "session_id": "replay-session"},
+            {"type": "guided_approved", "ts": 2_000_000_012, "session_id": "replay-session", "flow": "reply", "message_id": reply_id},
+            {"type": "sent", "ts": 2_000_000_013, "pair_id": self.pair_id, "target": self.origin, "message_id": reply_id},
+            {"type": "listen_receipt", "ts": 2_000_000_014, "pair_id": self.pair_id, "message_id": reply_id, "listener": "Family"},
+        ):
+            dashboard.log_event(**event)
+        archive_played_file(self.queue, replay, played_at=2_000_000_015)
+        replacement = new_configuration(
+            local_device=self.recipient,
+            peer_device=self.origin,
+            local_node={"id": "local-node", "address": "100.64.0.2"},
+            peer_node={"id": "peer-node", "address": "100.64.0.1"},
+            peer_label="New peer",
+            paired_at=2,
+            pair_id="66" * 16,
+            secret="66" * 32,
+        )
+        PeerStore(dashboard.PEER_FILE).replace(replacement, expected_pair_id=self.pair_id)
+
+        interaction = dashboard.build_data()["interactions"][0]
+        self.assertEqual(interaction["source_confidence"], "exact")
+        self.assertEqual(interaction["chat"], "Removed peer")
+        self.assertEqual(interaction["sender"], "Removed peer")
+        self.assertEqual(interaction["outcome"], "delivered")
+        self.assertEqual(interaction["listeners"], ["Removed peer"])
+        self.assertIsNotNone(interaction["wait_to_play_s"])
 
     def test_missing_played_media_is_visible_but_unavailable(self):
         archived = self.archive_message(played_at=2_000_000_000)

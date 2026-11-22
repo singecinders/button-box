@@ -25,15 +25,54 @@ def main():
     args = parser.parse_args()
     settings = defaults({"TZ": "Europe/Lisbon"})
     state = {
-        "mode": "RUNTIME", "phase": "COMPLETE", "box_id": "BOX-42",
-        "setup": {key: "complete" for key in ("wifi", "whatsapp", "recipient", "first_message", "nfc")},
-        "health": {"wifi": "connected", "network_name": "Example home", "whatsapp": "linked", "runtime": "running", "software_version": "local preview"},
+        "mode": "RUNTIME",
+        "phase": "COMPLETE",
+        "product": "Button Box",
+        "box_id": "BOX-42",
+        "setup": {"wifi": "complete", "peer": "complete", "voice_test": "complete"},
+        "health": {
+            "wifi": "connected",
+            "network_name": "Example home",
+            "peer": "reachable",
+            "runtime": "running",
+            "software_version": "local preview",
+        },
+    }
+    peer = {
+        "peer": {"status": "paired", "peer_label": "Example peer box"},
+        "voice_test": {
+            "status": "complete",
+            "peer_label": "Example peer box",
+            "proof": {"received": True, "played": True, "replied": True},
+        },
+        "health": {"peer": "reachable"},
     }
     if args.state == "attention":
-        state["setup"]["first_message"] = "attention"
+        state["setup"]["voice_test"] = "attention"
+        state["health"]["peer"] = "degraded"
         state["box_id"] = None
+        peer["voice_test"].update(
+            status="testing",
+            proof={"received": True, "played": False, "replied": False},
+        )
+        peer["health"]["peer"] = "degraded"
     if args.state == "setup":
-        state = {"mode": "HOTSPOT", "phase": "WIFI_SELECT", "box_id": None, "whatsapp": {"status": "idle"}}
+        state = {
+            "mode": "HOTSPOT",
+            "phase": "WIFI_SELECT",
+            "box_id": None,
+            "peer": {"status": "unpaired", "peer_label": None},
+            "voice_test": {
+                "status": "unpaired",
+                "peer_label": None,
+                "proof": {"received": False, "played": False, "replied": False},
+            },
+        }
+        peer = {
+            "peer": {"status": "unpaired", "peer_label": None},
+            "voice_test": state["voice_test"],
+            "health": {"peer": "unpaired"},
+        }
 
     class Handler(BaseHTTPRequestHandler):
         def send(self, payload, code=200, content_type="application/json"):
@@ -63,7 +102,7 @@ def main():
                 "/api/data": {"cards": {"sent_total": 4, "recv_total": 6, "plays": 6, "rings": 3},
                               "interactions": [{"outcome_label": "Message sent", "flow": "reply", "ts": 1789423200}],
                               "queue": [], "hold": [], "trash": []},
-                "/api/contacts": {"listeners": {}},
+                "/api/peer": peer,
                 "/api/networks": {"networks": [{"ssid": "Example home", "security": "encrypted", "signal": 85}]},
             }
             if path in responses:

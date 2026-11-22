@@ -11,11 +11,10 @@ Endpoints:
   GET  /               dashboard HTML
   GET  /static/<asset> dashboard JavaScript and CSS
   GET  /api/data       stats + queue + hold + trash as JSON
-  GET  /api/contacts   contact settings + WhatsApp chat discovery as JSON
+  GET  /api/peer       sanitized pairing, voice-proof, and health status
   GET  /audio/<f>      stream a WAV (?hold=1 or ?trash=1)
-  POST /api/contacts   add or remove a contact
-  POST /api/listeners  add, update, or remove a listener profile
-  POST /api/wacli-receipt      authenticated WhatsApp played-receipt webhook
+  POST /peer/offer/start, /peer/offer/cancel, /peer/join, /peer/unpair
+  POST /peer/voice-test
   POST /api/ring       request an on-demand ringtone
   POST /api/hold       ?f=<file>   queue -> hold
   POST /api/resume     ?f=<file>   hold -> queue
@@ -24,6 +23,7 @@ Endpoints:
 """
 import json
 import fcntl
+import math
 import os
 import secrets
 import socket
@@ -37,21 +37,15 @@ from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from messagebox.contacts import ContactError, ContactStore, validate_contact
 from messagebox.identity import read_box_id
-from messagebox.nfc import router as nfc_router
-from messagebox.nfc_state import NfcError, active_selection
-from messagebox.runtime_paths import APP_DIR, CONTACTS_FILE, OUTBOX_DIR as DEFAULT_OUTBOX_DIR
+from messagebox.onboarding.peer import PairingEngine, PairingError
+from messagebox.onboarding.peer_setup import PeerSetup, PeerSetupError
+from messagebox.peer_client import PeerClient
+from messagebox.peer_config import PEER_FILE, PeerConfigError, PeerStore
+from messagebox.peer_receipts import PeerReceiptStore
+from messagebox.runtime_paths import OUTBOX_DIR as DEFAULT_OUTBOX_DIR
 from messagebox.runtime_paths import QUEUE_DIR as DEFAULT_QUEUE_DIR
-from messagebox.runtime_paths import NFC_HEALTH_FILE, NFC_SELECTION_FILE, RUNTIME_DIR, STATE_DIR
-from messagebox.listened_receipts import (
-    MAX_WEBHOOK_BYTES,
-    ReceiptStore,
-    load_listener_profiles,
-    valid_webhook_signature,
-)
-from messagebox.onboarding.recipients import RecipientError, RecipientSetup
-from messagebox.onboarding.whatsapp import PairingEngine, PairingError, normalize_phone
+from messagebox.runtime_paths import RUNTIME_DIR, STATE_DIR
 from messagebox.played_history import (
     list_played_history,
     played_history_lock,
@@ -81,13 +75,8 @@ TRASH_DIR = os.path.join(QUEUE_DIR, ".trash")
 PLAYED_DIR = os.path.join(QUEUE_DIR, ".played")
 OUTBOX_DIR = str(DEFAULT_OUTBOX_DIR)
 EVENTS_FILE = str(STATE_DIR / "events.jsonl")
-WACLI_BIN = "/usr/local/bin/wacli"
-LISTENED_DIR = str(STATE_DIR / "listened-receipts")
-LISTENED_FALLBACK_WAV = os.environ.get(
-    "MSGBOX_LISTENED_FALLBACK_WAV",
-    str(APP_DIR / "sounds" / "listen-receipts" / "someone-listened.wav"),
-)
-WACLI_WEBHOOK_SECRET = os.environ.get("MSGBOX_WACLI_WEBHOOK_SECRET", "")
+PEER_RECEIPTS_DIR = STATE_DIR / "peer-listened-receipts"
+PEER_HEALTH_CACHE_TTL = 5.0
 TAILSCALE_HOST_SETTING = os.environ.get("MSGBOX_TAILSCALE_HOST", "")
 RING_REQUEST_FILE = str(RUNTIME_DIR / "ring-request")
 QUEUE_ACTION_LOCK = threading.Lock()
@@ -115,7 +104,11 @@ PUBLIC_MESSAGE_LOCK = threading.Lock()
 PUBLIC_MESSAGES = {}
 PUBLIC_MESSAGE_REVERSE = {}
 PAIRING_ENGINE_LOCK = threading.Lock()
+PEER_HEALTH_LOCK = threading.Lock()
+PEER_UNPAIR_LOCK = threading.Lock()
+PEER_UNPAIR_HANDLES = {}
 _PAIRING_ENGINE = None
+_PEER_HEALTH_CACHE = {}
 
 
 def resolve_bind(value):
@@ -147,15 +140,176 @@ def settings_payload():
     return {"ok": True, "settings": document, "attention": warning}
 
 
-def whatsapp_authenticated(value):
-    """Recognize the bounded public result of `wacli auth status`."""
-    if isinstance(value, dict):
-        return value.get("authenticated") is True or any(
-            whatsapp_authenticated(item) for item in value.values()
-        )
-    if isinstance(value, list):
-        return any(whatsapp_authenticated(item) for item in value)
-    return False
+def peer_store():
+    return PeerStore(PEER_FILE)
+
+
+def peer_setup():
+    return PeerSetup()
+
+
+def peer_client():
+    return PeerClient(peer_store())
+
+
+def peer_receipt_store():
+    return PeerReceiptStore(PEER_RECEIPTS_DIR)
+
+
+def empty_voice_state():
+    return {
+        "status": "unpaired",
+        "peer_label": None,
+        "proof": {"received": False, "played": False, "replied": False},
+    }
+
+
+def public_pairing_state(document, *, include_phrase=False):
+    if not isinstance(document, dict) or document.get("status") not in {
+        "unpaired", "offer", "paired"
+    }:
+        raise PairingError("pairing_response_invalid")
+    status = document["status"]
+    label = document.get("peer_label")
+    if status == "paired":
+        if not isinstance(label, str) or not label or len(label) > 80:
+            raise PairingError("pairing_response_invalid")
+    else:
+        label = None
+    result = {"status": status, "peer_label": label}
+    offer_id = document.get("offer_id")
+    if status == "offer" and isinstance(offer_id, str) and len(offer_id) == 64:
+        result["offer_id"] = offer_id
+    if include_phrase:
+        phrase = document.get("pairing_phrase")
+        if status != "offer" or not isinstance(phrase, str) or not phrase.startswith("BBP1."):
+            raise PairingError("pairing_response_invalid")
+        result["pairing_phrase"] = phrase
+    return result
+
+
+def public_voice_state(document):
+    if not isinstance(document, dict) or document.get("status") not in {
+        "unpaired", "testing", "complete"
+    }:
+        raise PairingError("pairing_response_invalid")
+    status = document["status"]
+    proof = document.get("proof")
+    fields = ("received", "played", "replied")
+    if not isinstance(proof, dict) or any(
+        not isinstance(proof.get(field), bool) for field in fields
+    ):
+        raise PairingError("pairing_response_invalid")
+    label = document.get("peer_label")
+    if status == "unpaired":
+        label = None
+        proof = {field: False for field in fields}
+    elif not isinstance(label, str) or not label or len(label) > 80:
+        raise PairingError("pairing_response_invalid")
+    if status == "complete" and not all(proof[field] for field in fields):
+        raise PairingError("pairing_response_invalid")
+    return {
+        "status": status,
+        "peer_label": label,
+        "proof": {field: proof[field] for field in fields},
+    }
+
+
+def load_peer_configuration():
+    try:
+        return peer_store().load(), True
+    except (PeerConfigError, OSError):
+        return None, False
+
+
+def unpair_handle(configuration):
+    pair_id = configuration["pair_id"]
+    with PEER_UNPAIR_LOCK:
+        for token, existing in list(PEER_UNPAIR_HANDLES.items()):
+            if existing != pair_id:
+                del PEER_UNPAIR_HANDLES[token]
+        for token, existing in PEER_UNPAIR_HANDLES.items():
+            if existing == pair_id:
+                return token
+        token = secrets.token_urlsafe(18)
+        PEER_UNPAIR_HANDLES[token] = pair_id
+        return token
+
+
+def resolve_unpair_handle(token, configuration):
+    if not isinstance(token, str) or not 16 <= len(token) <= 64:
+        raise PairingError("stale_unpair_handle")
+    with PEER_UNPAIR_LOCK:
+        expected = PEER_UNPAIR_HANDLES.get(token)
+    if (
+        expected is None
+        or configuration is None
+        or expected != configuration["pair_id"]
+    ):
+        raise PairingError("stale_unpair_handle")
+    return expected
+
+
+def clear_peer_health_cache():
+    with PEER_HEALTH_LOCK:
+        _PEER_HEALTH_CACHE.clear()
+
+
+def cached_peer_health(configuration):
+    if configuration is None:
+        return "unpaired"
+    pair_id = configuration["pair_id"]
+    now = time.monotonic()
+    with PEER_HEALTH_LOCK:
+        cached = _PEER_HEALTH_CACHE.get(pair_id)
+        if cached is not None and now - cached[0] < PEER_HEALTH_CACHE_TTL:
+            return cached[1]
+    try:
+        peer_client().health(pair_id=pair_id)
+    except Exception:
+        status = "degraded"
+    else:
+        status = "reachable"
+    with PEER_HEALTH_LOCK:
+        _PEER_HEALTH_CACHE[pair_id] = (now, status)
+    return status
+
+
+def peer_snapshot(*, include_offer=False):
+    configuration, readable = load_peer_configuration()
+    voice = empty_voice_state()
+    if configuration is not None:
+        pairing = {"status": "paired", "peer_label": configuration["peer_label"]}
+        try:
+            voice = public_voice_state(
+                peer_setup().public_state_for(configuration)
+            )
+        except (OSError, PairingError, PeerSetupError):
+            voice = {
+                **empty_voice_state(),
+                "status": "error",
+                "peer_label": configuration["peer_label"],
+            }
+        health = cached_peer_health(configuration)
+    else:
+        pairing = {"status": "unpaired" if readable else "failed", "peer_label": None}
+        health = "unpaired" if readable else "degraded"
+        if include_offer and readable:
+            try:
+                offered = public_pairing_state(pairing_engine().public_state())
+            except (OSError, PairingError):
+                pass
+            else:
+                if offered["status"] == "offer":
+                    pairing = offered
+    result = {
+        "peer": pairing,
+        "voice_test": voice,
+        "health": {"peer": health},
+    }
+    if include_offer and configuration is not None:
+        result["unpair_token"] = unpair_handle(configuration)
+    return result
 
 
 def runtime_running():
@@ -172,14 +326,6 @@ def runtime_running():
 
 
 def runtime_state():
-    contacts = {"contacts": {}}
-    try:
-        contacts = contacts_store().public_view()
-        recipient_ready = bool(contacts.get("default_recipient"))
-        recipient_count = len(contacts.get("contacts", {}))
-    except (ContactError, OSError):
-        recipient_ready = False
-        recipient_count = 0
     wifi_connected = False
     network_name = None
     try:
@@ -204,26 +350,7 @@ def runtime_state():
                 network_name = candidate
         except (OSError, subprocess.SubprocessError):
             pass
-    whatsapp_connected = False
-    first_message_ready = False
-    try:
-        recipient_state = RecipientSetup().public_state()
-        first_message_ready = recipient_state.get("status") == "complete"
-    except (OSError, RecipientError):
-        pass
-    try:
-        result = subprocess.run(
-            [WACLI_BIN, "--read-only", "--json", "auth", "status"],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=3,
-        )
-        status = json.loads(result.stdout) if result.returncode == 0 else {}
-
-        whatsapp_connected = whatsapp_authenticated(status)
-    except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
-        pass
+    peer = peer_snapshot()
     return {
         "mode": "RUNTIME",
         "phase": "COMPLETE",
@@ -231,19 +358,15 @@ def runtime_state():
         "box_id": read_box_id(),
         "setup": {
             "wifi": "complete" if wifi_connected else "attention",
-            "whatsapp": "complete" if whatsapp_connected else "attention",
-            "recipient": "complete" if recipient_ready else "attention",
-            "first_message": "complete" if first_message_ready else "attention",
-            "nfc": "complete" if any(
-                contact.get("card_count", 0)
-                for contact in contacts.get("contacts", {}).values()
-            ) else "optional",
+            "peer": "complete" if peer["peer"]["status"] == "paired" else "attention",
+            "voice_test": (
+                "complete" if peer["voice_test"]["status"] == "complete" else "attention"
+            ),
         },
-        "recipient_count": recipient_count,
         "health": {
             "wifi": "connected" if wifi_connected else "attention",
             "network_name": network_name,
-            "whatsapp": "connected" if whatsapp_connected else "attention",
+            "peer": peer["health"]["peer"],
             "runtime": "running" if runtime_running() else "attention",
             "software_version": os.environ.get("MSGBOX_VERSION", "installed"),
         },
@@ -278,108 +401,6 @@ def log_event(**ev):
     os.makedirs(os.path.dirname(EVENTS_FILE), exist_ok=True)
     with open(EVENTS_FILE, "a") as f:
         f.write(json.dumps(ev) + "\n")
-
-
-def contacts_store():
-    return ContactStore(CONTACTS_FILE)
-
-
-def force_refresh_whatsapp_chats():
-    result = subprocess.run(
-        [
-            WACLI_BIN, "--json", "--lock-wait", "10s", "sync", "--once",
-            "--idle-exit", "5s", "--presence-mode", "quiet", "--refresh-groups",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=25,
-    )
-    if result.returncode != 0:
-        raise RuntimeError("WhatsApp group refresh failed")
-
-
-def discover_whatsapp_chats():
-    """Return sanitized direct and group chats supported by ContactStore."""
-    result = subprocess.run(
-        [WACLI_BIN, "--read-only", "--json", "--full", "chats", "list", "--limit", "200"],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    if result.returncode != 0:
-        raise RuntimeError("could not read WhatsApp chats")
-    payload = json.loads(result.stdout or "{}")
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise ValueError("WhatsApp chat list is invalid")
-    chats = {}
-    for chat in payload.get("data") or []:
-        if not isinstance(chat, dict):
-            continue
-        jid = chat.get("jid")
-        name = chat.get("name")
-        cleaned_name = (
-            " ".join(name.replace("\x00", "").split())[:80]
-            if isinstance(name, str)
-            else ""
-        )
-        try:
-            candidate = validate_contact(
-                jid,
-                cleaned_name or "Unnamed contact",
-            )
-        except ContactError:
-            continue
-        last_active = chat.get("last_message_ts")
-        chats[candidate["jid"]] = {
-            "jid": candidate["jid"],
-            "label": cleaned_name or (
-                "Unnamed group" if candidate["kind"] == "group" else "Unnamed person"
-            ),
-            "kind": candidate["kind"],
-            "last_active": last_active[:64] if isinstance(last_active, str) else None,
-            "discovered": True,
-        }
-    return sorted(chats.values(), key=lambda chat: chat["label"].casefold())
-
-
-def contact_settings(refresh=False):
-    public = contacts_store().public_view()
-    discovery_error = None
-    try:
-        if refresh:
-            force_refresh_whatsapp_chats()
-        discovered = {chat["jid"]: chat for chat in discover_whatsapp_chats()}
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
-        discovered = {}
-        discovery_error = "WhatsApp chat discovery is temporarily unavailable."
-    for jid, contact in public["contacts"].items():
-        chat = discovered.setdefault(
-            jid,
-            {
-                "jid": jid,
-                "label": contact["label"],
-                "kind": contact["kind"],
-                "last_active": None,
-                "discovered": False,
-            },
-        )
-        chat["label"] = contact["label"]
-        chat["configured"] = True
-    for chat in discovered.values():
-        chat.setdefault("configured", False)
-    public["discovered"] = sorted(
-        discovered.values(), key=lambda chat: chat["label"].casefold()
-    )
-    contact_count = len(public["contacts"])
-    public["mode"] = (
-        "empty"
-        if contact_count == 0
-        else "default"
-        if public["default_recipient"] is not None
-        else "no_default"
-    )
-    public["discovery_error"] = discovery_error
-    return public
 
 
 def load_events():
@@ -490,12 +511,36 @@ def move_queue_message(
             raise
 
 
-def listened_store():
-    return ReceiptStore(LISTENED_DIR)
+def p2p_received(event):
+    return (
+        event.get("protocol") == "p2p-v1"
+        and all(
+            isinstance(event.get(field), str)
+            for field in ("pair_id", "origin_device", "message_id")
+        )
+    )
+
+
+def p2p_sent(event):
+    return all(
+        isinstance(event.get(field), str)
+        for field in ("pair_id", "target", "message_id")
+    )
+
+
+def safe_peer_label(configuration, event=None):
+    pair_id = event.get("pair_id") if isinstance(event, dict) else None
+    if isinstance(configuration, dict):
+        current_pair = configuration.get("pair_id")
+        if pair_id is None or pair_id == current_pair:
+            return configuration.get("peer_label") or "Peer box"
+    if isinstance(pair_id, str) and pair_id:
+        return "Removed peer"
+    return "Peer box"
 
 
 def guided_outbox_counts():
-    """Content-free delivery health; recipient metadata never leaves the Pi."""
+    """Content-free delivery health; routing metadata never leaves the Pi."""
     counts = {"pending": 0, "attention": 0}
     try:
         paths = [
@@ -513,7 +558,7 @@ def guided_outbox_counts():
             state = "failed"
         if state == "pending":
             counts["pending"] += 1
-        elif state in {"failed", "uncertain"}:
+        elif state in {"approving", "failed", "uncertain"}:
             counts["attention"] += 1
     return counts
 
@@ -552,21 +597,13 @@ OUTCOME_LABELS = {
 }
 
 
-def safe_contact_label(jid, labels):
-    if jid in labels:
-        return labels[jid]
-    try:
-        validate_contact(jid, "Historical contact")
-    except ContactError:
-        return "Unknown contact"
-    return "Removed contact"
-
-
-def build_guided_observability(events, names, outbox_states=None, now=None, limit=30):
+def build_guided_observability(
+    events, configuration, outbox_states=None, now=None, limit=30, replay_history=None
+):
     """Build a content-free behavioral funnel and recent session timeline.
 
-    Raw chat JIDs, message IDs, session IDs and queue filenames are used only
-    for local correlation and are never returned by this function.
+    Pair, message, session and queue identities are used only for local
+    correlation and are never returned by this function.
     """
     outbox_states = outbox_states or {}
     now = time.time() if now is None else now
@@ -574,10 +611,22 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
         (event for event in events if isinstance(event.get("ts"), (int, float))),
         key=lambda event: event["ts"],
     )
-    received = [event for event in ordered if event.get("type") == "received"]
+    received = [
+        event
+        for event in ordered
+        if event.get("type") == "received" and p2p_received(event)
+    ]
     received_by_file = {
         event.get("file"): event for event in received if event.get("file")
     }
+    received_by_id = {
+        event.get("message_id"): event for event in received if event.get("message_id")
+    }
+    received_by_identity = {
+        (event.get("pair_id"), event.get("origin_device"), event.get("message_id")): event
+        for event in received
+    }
+    replay_history = replay_history or {}
     used_sources = set()
     sessions = {}
     session_order = []
@@ -586,7 +635,43 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
         source_file = event.get("source_file")
         source = received_by_file.get(source_file)
         confidence = "exact" if source else None
-        if source is None:
+        if source is None and source_file:
+            # The guided event retains the original composite identity even
+            # after replay sidecars have been archived and aliases removed.
+            identity = (
+                event.get("source_pair_id"),
+                event.get("source_origin_device"),
+                event.get("source_message_id"),
+            )
+            if all(isinstance(value, str) and value for value in identity):
+                source = received_by_identity.get(identity)
+                if source is None:
+                    received_at = event.get("source_received_at")
+                    if (
+                        type(received_at) not in (int, float)
+                        or not math.isfinite(received_at)
+                        or received_at < 0
+                    ):
+                        received_at = None
+                    source = {
+                        "protocol": "p2p-v1",
+                        "pair_id": identity[0],
+                        "origin_device": identity[1],
+                        "message_id": identity[2],
+                        "file": source_file,
+                        "ts": received_at,
+                    }
+                confidence = "exact"
+        if source is None and source_file:
+            # Older replay records without durable source identity can still
+            # use their preserved original message ID alias.
+            original_id = replay_history.get(source_file)
+            if original_id:
+                source = received_by_id.get(original_id)
+                confidence = "exact" if source else None
+        if source is None and not source_file:
+            # Only source-less legacy sessions may use the FIFO heuristic. An
+            # unknown explicit source or replay never guesses another generation.
             for candidate in received:
                 filename = candidate.get("file")
                 if (
@@ -620,16 +705,17 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
             source = confidence = None
             if event.get("flow") == "reply":
                 source, confidence = source_for(event)
-            chat_jid = source.get("chat") if source else None
+            source_label = safe_peer_label(configuration, source or event)
             session = {
                 "_sid": sid,
                 "_message_id": None,
+                "_pair_id": source.get("pair_id") if source and confidence == "exact" else None,
                 "ts": event["ts"],
                 "flow": event.get("flow") or "unknown",
-                "sender": (source.get("sender") if source else None) or (
-                    "Child" if event.get("flow") == "standalone" else "Family"
+                "sender": (
+                    "Child" if event.get("flow") == "standalone" else source_label
                 ),
-                "chat": safe_contact_label(chat_jid, names) if chat_jid else None,
+                "chat": source_label if event.get("flow") == "reply" else None,
                 "source_confidence": confidence,
                 "received_at": source.get("ts") if source else None,
                 "played_at": None,
@@ -688,22 +774,22 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
         for session in session_order
         if session.get("_message_id")
     }
-    whatsapp_to_message_id = {
-        event.get("whatsapp_id"): event.get("message_id")
-        for event in ordered
-        if event.get("type") == "sent"
-        and event.get("whatsapp_id")
-        and event.get("message_id")
-    }
     for event in ordered:
+        kind = event.get("type")
+        if kind == "sent" and not p2p_sent(event):
+            continue
+        if kind == "listen_receipt" and not all(
+            isinstance(event.get(field), str) for field in ("pair_id", "message_id")
+        ):
+            continue
         session = by_message_id.get(event.get("message_id"))
-        if session is None and event.get("type") == "listen_receipt":
-            session = by_message_id.get(
-                whatsapp_to_message_id.get(event.get("whatsapp_id"))
-            )
         if not session:
             continue
-        kind = event.get("type")
+        if kind in {"sent", "listen_receipt"}:
+            pair_id = event.get("pair_id")
+            if session["_pair_id"] is not None and session["_pair_id"] != pair_id:
+                continue
+            session["_pair_id"] = pair_id
         if kind == "sent":
             session["delivered_at"] = event["ts"]
             session["outcome"] = "delivered"
@@ -712,8 +798,8 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
         elif kind in {"outbox_failed", "outbox_uncertain"}:
             session["outcome"] = "needs_attention"
         elif kind == "listen_receipt":
-            listener = event.get("listener")
-            if listener and listener not in session["listeners"]:
+            listener = safe_peer_label(configuration, event)
+            if listener not in session["listeners"]:
                 session["listeners"].append(listener)
             session["listened_at"] = event["ts"]
 
@@ -723,6 +809,7 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
             session["outcome"] = {
                 "pending": "queued",
                 "sending": "sending",
+                "approving": "needs_attention",
                 "failed": "needs_attention",
                 "uncertain": "needs_attention",
             }.get(state, "approved")
@@ -886,10 +973,7 @@ def build_guided_observability(events, names, outbox_states=None, now=None, limi
 
 def build_data():
     events = load_events()
-    names = {
-        jid: contact["label"]
-        for jid, contact in contacts_store().public_view()["contacts"].items()
-    }
+    configuration, _readable = load_peer_configuration()
     days = 14
     today = time.strftime("%Y-%m-%d")
     day_keys = [time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400 * i))
@@ -900,52 +984,70 @@ def build_data():
     by_chat_out = defaultdict(int)
     durs_sent, durs_recv, waits = [], [], []
     plays = rings = listened = 0
-    # queue files -> received event metadata (sender/chat per file)
     file_meta = {}
-    for e in events:
-        day = time.strftime("%Y-%m-%d", time.localtime(e["ts"]))
-        t = e.get("type")
-        if t == "sent":
+    identity_meta = {}
+    replay_history = {}
+    for event in events:
+        if not isinstance(event.get("ts"), (int, float)):
+            continue
+        day = time.strftime("%Y-%m-%d", time.localtime(event["ts"]))
+        kind = event.get("type")
+        if kind == "sent" and p2p_sent(event):
             sent_day[day] += 1
-            by_chat_out[e.get("target", "?")] += 1
-            if e.get("dur"):
-                durs_sent.append(e["dur"])
-        elif t == "received":
+            by_chat_out[safe_peer_label(configuration, event)] += 1
+            if event.get("dur"):
+                durs_sent.append(event["dur"])
+        elif kind == "received" and p2p_received(event):
             recv_day[day] += 1
-            by_chat_in[e.get("chat", "?")] += 1
-            if e.get("dur"):
-                durs_recv.append(e["dur"])
-            if e.get("file"):
-                file_meta[e["file"]] = {"chat": e.get("chat"),
-                                        "sender": e.get("sender")}
-        elif t == "played":
+            by_chat_in[safe_peer_label(configuration, event)] += 1
+            if event.get("dur"):
+                durs_recv.append(event["dur"])
+            if event.get("file"):
+                file_meta[event["file"]] = event
+            identity_meta[
+                (event["pair_id"], event["origin_device"], event["message_id"])
+            ] = event
+        elif kind == "played":
             plays += 1
-            if e.get("wait_s") is not None:
-                waits.append(e["wait_s"])
-        elif t == "ring":
+            if event.get("wait_s") is not None:
+                waits.append(event["wait_s"])
+        elif kind == "ring":
             rings += 1
-        elif t == "listen_receipt":
+        elif kind == "listen_receipt" and all(
+            isinstance(event.get(field), str) for field in ("pair_id", "message_id")
+        ):
             listened += 1
 
-    def label(jid):
-        return safe_contact_label(jid, names)
-
-    def message_identity(directory, name):
+    def raw_metadata(directory, name):
         try:
             with open(os.path.join(directory, name) + ".json") as handle:
-                metadata = json.load(handle)
+                return json.load(handle)
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
-            metadata = {}
+            return {}
+
+    def message_identity(directory, name, metadata=None):
+        if metadata is None:
+            metadata = raw_metadata(directory, name)
         if not isinstance(metadata, dict):
             metadata = {}
 
         history_name = metadata.get("replay_history_file")
         if not isinstance(history_name, str):
             history_name = name
-        event = file_meta.get(history_name) or file_meta.get(name) or {}
-        chat = label(metadata.get("chat") or event.get("chat") or "")
-        sender = event.get("sender") or label(metadata.get("sender_jid") or "")
-        return chat, sender
+        event = file_meta.get(history_name) or file_meta.get(name)
+        source = event
+        if metadata.get("protocol") == "p2p-v1":
+            identity = tuple(
+                metadata.get(field)
+                for field in ("pair_id", "origin_device", "message_id")
+            )
+            if all(isinstance(value, str) for value in identity):
+                event = identity_meta.get(identity) or event
+            source = metadata
+        if source is None:
+            return "Peer box", "Peer box"
+        label = safe_peer_label(configuration, source)
+        return label, label
 
     queue = list_wavs(QUEUE_DIR)
     hold = list_wavs(HOLD_DIR)
@@ -956,21 +1058,27 @@ def build_data():
         ("trash", TRASH_DIR, trash),
     ):
         for item in items:
-            item["chat"], item["sender"] = message_identity(directory, item["file"])
+            metadata = raw_metadata(directory, item["file"])
+            if metadata.get("replay_history_file") and metadata.get("message_id"):
+                replay_history[item["file"]] = metadata["message_id"]
+            item["chat"], item["sender"] = message_identity(directory, item["file"], metadata)
             item["token"] = public_message_token(kind, item.pop("file"))
 
     recent = []
     for record in list_played_history(QUEUE_DIR):
         metadata = record["metadata"]
-        event = file_meta.get(record["file"], {})
-        media_type = metadata.get("media_type")
+        if metadata.get("replay_name") and metadata.get("message_id"):
+            replay_history[metadata["replay_name"]] = metadata["message_id"]
+        chat, sender = message_identity(
+            PLAYED_DIR, record["file"], metadata=metadata
+        )
         recent.append(
             {
                 "ts": record["played_at"],
-                "dur": metadata.get("duration_s"),
-                "chat": label(event.get("chat") or metadata.get("chat", "")) or "?",
-                "sender": event.get("sender") or "?",
-                "media_kind": "video_soundtrack" if media_type == "video" else "voice_message",
+                "dur": record["metadata"].get("duration_s"),
+                "chat": chat,
+                "sender": sender,
+                "media_kind": "voice_message",
                 "available": record["available"],
                 "queued": record["queued"],
                 "token": public_message_token("played", record["file"]),
@@ -982,7 +1090,7 @@ def build_data():
 
     outbox = guided_outbox_counts()
     observability = build_guided_observability(
-        events, names, guided_outbox_states()
+        events, configuration, guided_outbox_states(), replay_history=replay_history
     )
     return {
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -995,7 +1103,7 @@ def build_data():
             "plays": plays,
             "rings": rings,
             "listened": listened,
-            "listened_pending": listened_store().pending_count(),
+            "listened_pending": peer_receipt_store().pending_count(),
             "avg_sent_dur": avg(durs_sent),
             "avg_recv_dur": avg(durs_recv),
             "avg_wait_min": round(avg(waits) / 60, 1) if waits else None,
@@ -1005,10 +1113,8 @@ def build_data():
         "days": day_keys,
         "sent_per_day": [sent_day[d] for d in day_keys],
         "recv_per_day": [recv_day[d] for d in day_keys],
-        "by_chat_in": sorted(((label(k), v) for k, v in by_chat_in.items()),
-                             key=lambda x: -x[1]),
-        "by_chat_out": sorted(((label(k), v) for k, v in by_chat_out.items()),
-                              key=lambda x: -x[1]),
+        "by_chat_in": sorted(by_chat_in.items(), key=lambda item: -item[1]),
+        "by_chat_out": sorted(by_chat_out.items(), key=lambda item: -item[1]),
         "behavior": observability["behavior"],
         "interactions": observability["interactions"],
         "queue": queue,
@@ -1146,37 +1252,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(runtime_state()))
         if url.path == "/api/settings":
             return self._send(200, json.dumps(settings_payload()))
-        if url.path == "/api/whatsapp":
-            try:
-                return self._send(200, json.dumps(pairing_engine().public_state()))
-            except (OSError, PairingError):
-                return self._send(503, json.dumps({"error": "WhatsApp status is unavailable"}))
-        if url.path == "/api/recipients":
-            try:
-                return self._send(200, json.dumps(pairing_engine().recipient_list()))
-            except (OSError, PairingError):
-                return self._send(409, json.dumps({"error": "Recipient setup is unavailable"}))
-        if url.path == "/api/nfc-runtime":
-            try:
-                store = nfc_router().enrollment
-                enrollment = store.active()
-                attempt = urllib.parse.parse_qs(url.query).get("attempt", [""])[0]
-                outcome = store.outcome(attempt) if attempt else None
-                matching = enrollment and (not attempt or enrollment["request_id"] == attempt)
-                health_path = Path(NFC_HEALTH_FILE)
-                healthy = health_path.is_file() and time.time() - health_path.stat().st_mtime <= 10
-                return self._send(
-                    200,
-                    json.dumps(
-                        {
-                            "status": outcome["status"] if outcome else ("waiting" if matching else "idle"),
-                            "recipient": enrollment.get("label") if matching else None,
-                            "healthy": healthy,
-                        }
-                    ),
-                )
-            except (ContactError, NfcError, OSError):
-                return self._send(503, json.dumps({"error": "NFC status is unavailable"}))
+        if url.path == "/api/peer":
+            return self._send(200, json.dumps(peer_snapshot(include_offer=True)))
         if url.path == "/api/wifi-change":
             try:
                 return self._send(200, json.dumps(wifi_change_status()))
@@ -1184,16 +1261,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(503, json.dumps({"error": str(exc)}))
         if url.path == "/api/data":
             return self._send(200, json.dumps(build_data()))
-        if url.path == "/api/contacts":
-            try:
-                query = urllib.parse.parse_qs(url.query or "")
-                refresh = query.get("refresh") == ["1"]
-                return self._send(200, json.dumps(contact_settings(refresh=refresh)))
-            except (
-                ContactError, OSError, RuntimeError, subprocess.SubprocessError,
-                ValueError, json.JSONDecodeError,
-            ) as exc:
-                return self._send(503, json.dumps({"ok": False, "error": str(exc)}))
         if url.path.startswith("/audio/"):
             query = urllib.parse.parse_qs(url.query or "")
             if query.get("played") == ["1"]:
@@ -1244,7 +1311,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
-        if url.path != "/api/wacli-receipt" and not self._require_same_origin():
+        if not self._require_same_origin():
             return
         if url.path == "/api/ringtone-preview":
             payload = self._json_body(1024)
@@ -1257,122 +1324,91 @@ class Handler(BaseHTTPRequestHandler):
             except SettingsError as exc:
                 return self._send(409, json.dumps({"ok": False, "error": str(exc)}))
             return self._send(200, json.dumps({"ok": True}))
-        if url.path in {"/whatsapp/pair/start", "/whatsapp/pair/cancel", "/whatsapp/unlink"}:
-            payload = self._form_body()
-            if payload is None:
-                return
-            try:
-                engine = pairing_engine()
-                if url.path == "/whatsapp/pair/start":
-                    if set(payload) != {"phone"}:
-                        raise PairingError("phone_number_invalid")
-                    result = engine.start(normalize_phone(payload["phone"]))
-                elif url.path == "/whatsapp/pair/cancel":
-                    if payload:
-                        raise PairingError("pairing_request_invalid")
-                    result = engine.cancel()
-                else:
-                    if payload != {"confirm": "unlink"}:
-                        raise PairingError("unlink_confirmation_required")
-                    result = engine.relink()
-                phase = "WHATSAPP_READY" if result.get("status") == "ready" else "WHATSAPP_PENDING"
-                return self._send(200, json.dumps({"mode": "RUNTIME", "phase": phase, "whatsapp": result}))
-            except PairingError as exc:
-                code = 400 if str(exc) in {"phone_number_invalid", "unlink_confirmation_required"} else 409
-                return self._send(code, json.dumps({"error": str(exc).replace("_", " ")}))
-            except OSError:
-                return self._send(503, json.dumps({"error": "WhatsApp pairing is unavailable"}))
         if url.path in {
-            "/recipients/refresh",
-            "/recipients/select",
-            "/recipients/select-number",
-            "/recipients/add",
-            "/recipients/add-number",
-            "/recipients/remove",
-            "/recipients/default",
-            "/recipients/defer",
+            "/peer/offer/start",
+            "/peer/offer/cancel",
+            "/peer/join",
+            "/peer/unpair",
+            "/peer/voice-test",
         }:
             payload = self._form_body()
             if payload is None:
                 return
+            invalid_messages = {
+                "/peer/offer/start": "Invalid peer offer request",
+                "/peer/offer/cancel": "Invalid pairing cancellation",
+                "/peer/join": "Enter a pairing phrase",
+                "/peer/unpair": "Invalid peer unpairing request",
+                "/peer/voice-test": "Invalid voice-test request",
+            }
+            expected = (
+                {"phrase"}
+                if url.path == "/peer/join"
+                else {"token"}
+                if url.path == "/peer/unpair"
+                else set()
+            )
+            if set(payload) != expected or (
+                url.path == "/peer/join" and not payload["phrase"]
+            ):
+                return self._send(
+                    400, json.dumps({"error": invalid_messages[url.path]})
+                )
             try:
                 engine = pairing_engine()
-                if url.path == "/recipients/refresh":
-                    if payload:
-                        raise PairingError("recipient_request_invalid")
-                    result = engine.recipient_list(refresh=True)
-                elif url.path == "/recipients/defer":
-                    if payload:
-                        raise PairingError("recipient_request_invalid")
-                    result = engine.recipient_defer()
-                elif url.path in {"/recipients/select-number", "/recipients/add-number"}:
-                    allowed_fields = (
-                        ({"phone"}, {"phone", "name"})
-                        if url.path == "/recipients/add-number"
-                        else ({"phone"},)
+                if url.path == "/peer/offer/start":
+                    result = public_pairing_state(
+                        engine.start_offer(), include_phrase=True
                     )
-                    if set(payload) not in allowed_fields:
-                        raise PairingError("phone_number_invalid")
-                    operation = (
-                        engine.recipient_select_phone
-                        if url.path == "/recipients/select-number"
-                        else engine.recipient_add_phone
+                elif url.path == "/peer/offer/cancel":
+                    result = public_pairing_state(engine.cancel())
+                elif url.path == "/peer/join":
+                    result = public_pairing_state(engine.join(payload["phrase"]))
+                elif url.path == "/peer/unpair":
+                    expected_pair = resolve_unpair_handle(
+                        payload["token"], peer_store().load()
                     )
-                    phone = normalize_phone(payload["phone"])
-                    result = (
-                        operation(phone, payload.get("name"))
-                        if "name" in payload
-                        else operation(phone)
+                    result = public_pairing_state(
+                        engine.unpair(expected_pair_id=expected_pair)
                     )
                 else:
-                    if set(payload) != {"token"}:
-                        raise PairingError("recipient_request_invalid")
-                    operation = {
-                        "/recipients/add": engine.recipient_add,
-                        "/recipients/select": engine.recipient_select,
-                        "/recipients/remove": engine.recipient_remove,
-                        "/recipients/default": engine.recipient_default,
-                    }[url.path]
-                    result = operation(payload["token"])
+                    result = public_voice_state(engine.voice_state())
+                    if result["status"] == "unpaired":
+                        return self._send(
+                            409, json.dumps({"error": "Pair a peer before testing voice"})
+                        )
+                if url.path != "/peer/voice-test":
+                    clear_peer_health_cache()
                 return self._send(200, json.dumps(result))
             except PairingError as exc:
-                return self._send(409, json.dumps({"error": str(exc).replace("_", " ")}))
-            except OSError:
-                return self._send(503, json.dumps({"error": "Recipient setup is unavailable"}))
-        if url.path in {"/nfc/enroll", "/nfc/cancel-runtime", "/nfc/unpair-presented"}:
-            payload = self._form_body()
-            if payload is None:
-                return
-            try:
-                if url.path == "/nfc/enroll":
-                    if set(payload) != {"token"}:
-                        raise NfcError("recipient token is invalid")
-                    candidate = pairing_engine().recipients.configured_candidate(payload["token"])
-                    enrollment = nfc_router().begin_enrollment(
-                        label=candidate["label"],
-                        jid=candidate["jid"],
-                        ttl_s=120,
-                        create_contact=False,
-                    )
+                if url.path == "/peer/join" and exc.code in {
+                    "invalid_pairing_phrase", "offer_expired"
+                }:
                     return self._send(
-                        202,
-                        json.dumps({"status": "waiting", "recipient": candidate["label"], "attempt": enrollment["request_id"]}),
+                        400,
+                        json.dumps({"error": "Pairing phrase is invalid or expired"}),
                     )
-                if payload:
-                    raise NfcError("NFC request is invalid")
-                if url.path == "/nfc/cancel-runtime":
-                    nfc_router().cancel_enrollment()
-                    return self._send(200, json.dumps({"status": "idle"}))
-                selection = active_selection(CONTACTS_FILE, NFC_SELECTION_FILE)
-                if selection is None:
-                    raise NfcError("Present a paired NFC card, then try again")
-                ContactStore(CONTACTS_FILE).remove_card(selection["uid"])
-                Path(NFC_SELECTION_FILE).unlink(missing_ok=True)
-                return self._send(200, json.dumps({"status": "unpaired"}))
-            except (ContactError, NfcError, PairingError) as exc:
-                return self._send(409, json.dumps({"error": str(exc)}))
+                if exc.code in {
+                    "already_paired",
+                    "pairing_in_progress",
+                    "wrong_pairing_generation",
+                    "peer_not_paired",
+                    "pairing_rejected",
+                    "third_party_rejected",
+                    "self_pairing_rejected",
+                    "tailscale_identity_mismatch",
+                    "stale_unpair_handle",
+                }:
+                    return self._send(
+                        409, json.dumps({"error": "Peer pairing cannot be updated now"})
+                    )
+                return self._send(
+                    503, json.dumps({"error": "Peer setup is temporarily unavailable"})
+                )
             except OSError:
-                return self._send(503, json.dumps({"error": "NFC setup is unavailable"}))
+                return self._send(
+                    503, json.dumps({"error": "Peer setup is temporarily unavailable"})
+                )
         if url.path == "/api/wifi-change":
             payload = self._json_body(2048)
             if payload is None:
@@ -1392,127 +1428,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, json.dumps({"error": str(exc)}))
             except OSError:
                 return self._send(503, json.dumps({"error": "Wi-Fi change is unavailable"}))
-        if url.path == "/api/wacli-receipt":
-            if not WACLI_WEBHOOK_SECRET:
-                return self._send(
-                    503,
-                    json.dumps({"ok": False, "error": "receipt webhook is not configured"}),
-                )
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length < 2 or length > MAX_WEBHOOK_BYTES:
-                    raise ValueError("invalid request size")
-                body = self.rfile.read(length)
-                if not valid_webhook_signature(
-                    WACLI_WEBHOOK_SECRET,
-                    body,
-                    self.headers.get("X-Wacli-Signature"),
-                ):
-                    return self._send(
-                        401, json.dumps({"ok": False, "error": "invalid signature"})
-                    )
-                payload = json.loads(body)
-                notices = listened_store().ingest_played(
-                    payload,
-                    load_listener_profiles(CONTACTS_FILE),
-                    LISTENED_FALLBACK_WAV,
-                )
-            except (
-                OSError,
-                TypeError,
-                ValueError,
-                json.JSONDecodeError,
-            ) as exc:
-                return self._send(
-                    400, json.dumps({"ok": False, "error": str(exc)})
-                )
-            for notice in notices:
-                log_event(
-                    type="listen_receipt",
-                    listener=notice.listener_name,
-                    whatsapp_id=notice.whatsapp_id,
-                )
-            return self._send(
-                202,
-                json.dumps({"ok": True, "queued": len(notices)}),
-            )
-        if url.path == "/api/contacts":
-            if not self._require_json():
-                return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length < 2 or length > 4096:
-                    raise ValueError("invalid request size")
-                payload = json.loads(self.rfile.read(length))
-                if not isinstance(payload, dict):
-                    raise ValueError("request must be an object")
-                action = payload.get("action")
-                jid = payload.get("jid")
-                store = contacts_store()
-                if action == "add":
-                    candidate = validate_contact(jid, payload.get("label"))
-                    discovered = {chat["jid"] for chat in discover_whatsapp_chats()}
-                    if candidate["jid"] not in discovered:
-                        raise ContactError("contact must be a discovered WhatsApp chat")
-                    store.add_contact(candidate["jid"], candidate["label"])
-                    event_type = "dash_contact_added"
-                elif action == "remove":
-                    if not store.remove_contact(jid):
-                        raise ContactError("contact does not exist")
-                    event_type = "dash_contact_removed"
-                else:
-                    raise ValueError("contact action is invalid")
-            except (
-                ContactError,
-                OSError,
-                TypeError,
-                ValueError,
-                json.JSONDecodeError,
-                RuntimeError,
-                subprocess.SubprocessError,
-            ) as exc:
-                return self._send(
-                    400, json.dumps({"ok": False, "error": str(exc)})
-                )
-            public = store.public_view()
-            log_event(type=event_type, contact_count=len(public["contacts"]))
-            return self._send(
-                200, json.dumps({"ok": True, "revision": public["revision"]})
-            )
-        if url.path == "/api/listeners":
-            if not self._require_json():
-                return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length < 2 or length > 4096:
-                    raise ValueError("invalid request size")
-                payload = json.loads(self.rfile.read(length))
-                if not isinstance(payload, dict):
-                    raise ValueError("request must be an object")
-                action = payload.get("action")
-                store = contacts_store()
-                if action == "upsert":
-                    store.upsert_listener(
-                        payload.get("jid"),
-                        payload.get("name"),
-                        listened_clip=payload.get("listened_clip", ""),
-                    )
-                    event_type = "dash_listener_upserted"
-                elif action == "remove":
-                    if not store.remove_listener(payload.get("jid")):
-                        raise ContactError("listener does not exist")
-                    event_type = "dash_listener_removed"
-                else:
-                    raise ValueError("listener action is invalid")
-            except (
-                ContactError, OSError, TypeError, ValueError, json.JSONDecodeError,
-            ) as exc:
-                return self._send(400, json.dumps({"ok": False, "error": str(exc)}))
-            public = store.public_view()
-            log_event(type=event_type, listener_count=len(public["listeners"]))
-            return self._send(
-                200, json.dumps({"ok": True, "revision": public["revision"]})
-            )
         if url.path == "/api/ring":
             try:
                 # O_EXCL makes repeated taps idempotent until the button service

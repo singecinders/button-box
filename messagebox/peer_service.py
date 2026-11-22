@@ -62,9 +62,17 @@ class RequestFailure(ValueError):
 
 
 class PeerApplication:
-    def __init__(self, store=None, inbox=None, receipts=None, fallback_clip=LISTENED_FALLBACK_WAV):
+    def __init__(
+        self,
+        store=None,
+        inbox=None,
+        receipts=None,
+        fallback_clip=LISTENED_FALLBACK_WAV,
+        event_sink=None,
+    ):
         self.store = store or PeerStore(PEER_FILE)
-        self.inbox = inbox or PeerInbox(event_sink=peer_event)
+        self.event_sink = event_sink or peer_event
+        self.inbox = inbox or PeerInbox(event_sink=self.event_sink)
         self.receipts = receipts or PeerReceiptStore(STATE_DIR / "peer-listened-receipts")
         self.fallback_clip = fallback_clip
 
@@ -104,9 +112,24 @@ class PeerApplication:
                     raise RequestFailure(415, "unsupported_media_type")
                 receipt = decode_receipt(body)
                 validate_envelope(receipt, configuration)
-                self.receipts.ingest_played(
+                result = self.receipts.ingest_played(
                     receipt, configuration, fallback_clip=self.fallback_clip
                 )
+                if result == "created":
+                    # The durable receipt and its ACK must not depend on the
+                    # best-effort local activity timeline.
+                    try:
+                        self.event_sink(
+                            {
+                                "type": "listen_receipt",
+                                "listener": configuration["peer_label"],
+                                "pair_id": receipt["pair_id"],
+                                "message_id": receipt["message_id"],
+                                "ts": receipt["played_at"],
+                            }
+                        )
+                    except (OSError, TypeError, ValueError):
+                        pass
                 return 200, receipt_acceptance(receipt)
             raise RequestFailure(404, "not_found")
         except RequestFailure:

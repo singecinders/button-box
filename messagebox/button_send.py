@@ -1002,6 +1002,12 @@ def run_guided_once(settings=None):
     def session_event(kind, **data):
         if kind == "guided_session_started" and claim:
             data["source_file"] = claim["path"].name
+            data["source_pair_id"] = metadata.get("pair_id")
+            data["source_origin_device"] = metadata.get("origin_device")
+            data["source_message_id"] = metadata.get("message_id")
+            data["source_received_at"] = metadata.get(
+                "received_at", metadata.get("created_at")
+            )
         if kind in {"guided_session_started", "guided_inbound_played", "guided_approved"}:
             log_proof_event(kind, **data)
         else:

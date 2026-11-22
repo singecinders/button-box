@@ -15,6 +15,7 @@ from messagebox.settings import SettingsStore
 HOST = "message-box-A7K2.local"
 ORIGIN = f"http://{HOST}"
 PHRASE = "BBP1.private-offer-material"
+OFFER_ID = "ab" * 32
 
 
 class FakeAdapter:
@@ -98,6 +99,7 @@ class FakePeer:
         self.peer_document = {
             "status": "offer",
             "pairing_phrase": PHRASE,
+            "offer_id": OFFER_ID,
             "peer_label": None,
             "pair_id": "88" * 16,
             "local_device": "99" * 16,
@@ -226,6 +228,7 @@ class PeerOnboardingAPITests(unittest.TestCase):
         self.peer.peer_document = {
             "status": "offer",
             "pairing_phrase": PHRASE,
+            "offer_id": OFFER_ID,
             "peer_label": None,
             "pair_id": "bb" * 16,
             "local_node": {"id": "node-private", "address": "100.64.0.9"},
@@ -250,7 +253,7 @@ class PeerOnboardingAPITests(unittest.TestCase):
         self.assertEqual(offer_response["status"], "200 OK")
         self.assertEqual(
             document(offer_response),
-            {"status": "offer", "peer_label": None, "pairing_phrase": PHRASE},
+            {"status": "offer", "offer_id": OFFER_ID, "peer_label": None, "pairing_phrase": PHRASE},
         )
         self.assertNotIn("pair_id", document(offer_response))
 

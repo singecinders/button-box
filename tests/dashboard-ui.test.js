@@ -36,19 +36,19 @@ function harness() {
   return h;
 }
 
-test("Home never treats a linked account alone as completed first-message setup", () => {
+test("Home never treats a paired peer alone as completed voice proof", () => {
   const h = harness();
-  h.run('renderHome({mode:"RUNTIME",health:{runtime:"running"},setup:{wifi:"complete",whatsapp:"complete",recipient:"complete",first_message:"attention"}})');
+  h.run('renderHome({mode:"RUNTIME",health:{runtime:"running",peer:"reachable"},setup:{wifi:"complete",peer:"complete",voice_test:"attention"}})');
   expect(h.node("home-attention").hidden).toBe(false);
   expect(h.node("home-runtime").textContent).toBe("Needs attention");
-  h.run('renderHome({mode:"RUNTIME",health:{runtime:"running"},setup:{wifi:"complete",whatsapp:"complete",recipient:"complete",first_message:"complete"}})');
+  h.run('renderHome({mode:"RUNTIME",health:{runtime:"running",peer:"reachable"},setup:{wifi:"complete",peer:"complete",voice_test:"complete"}})');
   expect(h.node("home-attention").hidden).toBe(true);
   expect(h.node("home-summary").textContent).toContain("Connected and set up");
 });
 
 test("Home reports runtime attention when the button service is down", () => {
   const h = harness();
-  h.run('renderHome({mode:"RUNTIME",health:{runtime:"attention"},setup:{wifi:"complete",whatsapp:"complete",recipient:"complete",first_message:"complete"}})');
+  h.run('renderHome({mode:"RUNTIME",health:{runtime:"attention",peer:"reachable"},setup:{wifi:"complete",peer:"complete",voice_test:"complete"}})');
   expect(h.node("home-attention").hidden).toBe(false);
   expect(h.node("home-runtime").textContent).toBe("Needs attention");
   expect(h.node("home-summary").textContent).not.toContain("Connected and set up");

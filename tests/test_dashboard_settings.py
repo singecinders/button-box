@@ -81,18 +81,28 @@ class DashboardSettingsTests(unittest.TestCase):
         self.assertEqual(code, 409)
 
     def test_runtime_state_exposes_only_assigned_inventory_identity(self):
-        with patch.object(dashboard, "contacts_store") as contacts, patch.object(
-            dashboard, "RecipientSetup"
-        ), patch.object(dashboard.subprocess, "run", side_effect=OSError), patch.object(
-            dashboard, "read_box_id"
-        ) as identity:
-            contacts.return_value.public_view.return_value = {"contacts": {}}
+        peer = {
+            "peer": {"status": "paired", "peer_label": "Family"},
+            "voice_test": {
+                "status": "complete",
+                "peer_label": "Family",
+                "proof": {"received": True, "played": True, "replied": True},
+            },
+            "health": {"peer": "reachable"},
+        }
+        with patch.object(dashboard, "peer_snapshot", return_value=peer), patch.object(
+            dashboard.subprocess, "run", side_effect=OSError
+        ), patch.object(dashboard, "read_box_id") as identity:
             for value in (None, "BOX-42"):
                 identity.return_value = value
                 code, payload = self.request("GET", "/api/state")
                 self.assertEqual(code, 200)
                 self.assertEqual(payload["box_id"], value)
                 self.assertEqual(payload["mode"], "RUNTIME")
+                self.assertEqual(
+                    set(payload["setup"]), {"wifi", "peer", "voice_test"}
+                )
+                self.assertEqual(payload["health"]["peer"], "reachable")
                 self.assertEqual(payload["health"]["runtime"], "attention")
 
     def test_ringtone_preview_reports_playback_failure(self):
@@ -217,18 +227,6 @@ class DashboardSettingsTests(unittest.TestCase):
                 ),
                 ["192.168.1.140", "127.0.0.1"],
             )
-
-    def test_whatsapp_health_uses_authenticated_status(self):
-        self.assertTrue(
-            dashboard.whatsapp_authenticated(
-                {"success": True, "data": {"authenticated": True}}
-            )
-        )
-        self.assertFalse(
-            dashboard.whatsapp_authenticated(
-                {"success": True, "data": {"connected": True}}
-            )
-        )
 
     def test_runtime_health_requires_active_button_service(self):
         with patch.object(

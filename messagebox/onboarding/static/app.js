@@ -1,860 +1,100 @@
 "use strict";
 
-const views = [
-  "home",
-  "setup",
-  "settings",
-  "activity",
-  "advanced",
-  "wifi",
-  "checking",
-  "whatsapp",
-  "code",
-  "pairing-progress",
-  "pairing-error",
-  "ready",
-  "recipients",
-  "deferred",
-  "voice-test",
-  "voice-success",
-  "recipient-manager",
-  "nfc",
-  "nfc-choose",
-  "nfc-mapped",
-  "nfc-success",
-  "nfc-unavailable",
-  "complete",
-  "failed",
-];
-const activePairingStates = new Set(["starting", "code_pending", "bootstrapping", "verifying"]);
 const mainRoutes = new Set(["home", "setup", "settings", "activity", "advanced"]);
-let pollTimer = null;
-let loadingState = false;
-let refreshAfterLoad = false;
-let lastView = "";
-let recipientsData = null;
-let managerOpen = false;
-let nfcData = null;
-let nfcPollTimer = null;
-let runtimePairing = null;
-let runtimePairingGeneration = 0;
+const viewNames = [
+  "home", "setup", "settings", "activity", "advanced", "wifi", "checking",
+  "failed", "peer", "offer", "join", "voice-test", "voice-success", "complete",
+];
 let currentState = null;
 let currentSettings = null;
-let scanningNetworks = false;
+let currentOfferPhrase = null;
+let currentOfferId = null;
+let pollTimer = null;
+let loadingState = false;
+let refreshBackground = null;
+let firstState = true;
 let networkScanAttempted = false;
+let lastView = null;
 
 function acceptanceControl(tag, ...caseIds) {
-  const control = document.createElement(tag);
-  control.dataset.acceptanceCase = caseIds.join(" ");
-  return control;
+  const element = document.createElement(tag);
+  element.dataset.acceptanceCases = caseIds.join(" ");
+  return element;
 }
 
 function showView(name) {
-  for (const view of views) {
-    const element = document.getElementById(`${view}-view`);
-    if (element) element.hidden = view !== name;
+  for (const view of viewNames) {
+    document.getElementById(`${view}-view`).hidden = view !== name;
   }
-  if (lastView !== name) {
-    lastView = name;
-    document.querySelector(`#${name}-view h1`)?.focus({ preventScroll: true });
-    window.scrollTo?.({ top: 0, behavior: "instant" });
-  }
+  if (lastView === name || !window.scrollTo) return;
+  lastView = name;
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function showMainRoute(name) {
+  showView(name);
+  if (name === "setup" && currentState) renderSetup(currentState);
+  if (name === "home" && currentState) renderHome(currentState);
+  if (name === "advanced" && currentState) renderAdvanced(currentState);
 }
 
 function showError(message) {
   const element = document.getElementById("page-error");
-  if (!element) return;
-  element.textContent = message;
+  element.textContent = message || "";
   element.hidden = !message;
 }
 
-function rememberState(state) {
-  currentState = currentState ? { ...currentState, ...state } : state;
-  return currentState;
-}
-
 async function request(url, options = {}) {
-  const response = await fetch(url, {
-    cache: "no-store",
-    ...options,
-  });
-  const type = response.headers.get("content-type") || "";
-  const data = type.includes("application/json") ? await response.json() : null;
+  const response = await fetch(url, { cache: "no-store", ...options });
+  const contentType = response.headers.get("content-type") || "";
+  let payload = {};
+  if (contentType.includes("application/json")) {
+    payload = await response.json();
+  }
   if (!response.ok) {
-    const error = new Error(data?.error || "Button Box did not respond.");
+    const error = new Error(payload.error || `Request failed (${response.status})`);
     error.status = response.status;
     throw error;
   }
-  return data;
+  return payload;
 }
 
 function formRequest(url, fields = {}) {
-  const body = new URLSearchParams(fields);
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) body.set(key, value);
   return request(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-    },
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
 }
 
-function selectNetwork(network) {
-  document.getElementById("ssid").value = network.ssid;
-  const open = ["open", "unencrypted", "none"].includes(network.security.toLowerCase());
-  const selector = `input[name="security"][value="${open ? "open" : "protected"}"]`;
-  const radio = document.querySelector(selector);
-  radio.checked = true;
-  radio.dispatchEvent(new Event("change"));
-  document.getElementById(open ? "ssid" : "wifi-password").focus();
-}
-
-async function scanNetworks() {
-  if (scanningNetworks) return;
-  scanningNetworks = true;
-  networkScanAttempted = true;
-  const status = document.getElementById("scan-status");
-  const list = document.getElementById("networks");
-  const scanAgain = document.getElementById("scan-again");
-  const indicator = document.getElementById("work-indicator");
-  scanAgain.disabled = true;
-  indicator.hidden = false;
-  document.getElementById("work-indicator-text").textContent = "Searching for nearby Wi-Fi…";
-  status.textContent = "Scanning for networks...";
-  list.replaceChildren();
+async function withBusy(button, operation) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Working…";
   try {
-    const data = await request("/api/networks");
-    if (!data.networks.length) {
-      status.textContent = "No networks found. Enter the Wi-Fi name below.";
-      return;
-    }
-    status.textContent = `${data.networks.length} network${data.networks.length === 1 ? "" : "s"} found`;
-    for (const network of data.networks) {
-      const button = acceptanceControl("button", "BB-WIFI-01");
-      button.type = "button";
-      button.className = "network";
-      button.setAttribute("role", "listitem");
-      const name = document.createElement("span");
-      name.textContent = network.ssid;
-      const detail = document.createElement("span");
-      detail.className = "network-detail";
-      const strength = network.signal === null ? "" : ` · ${network.signal}%`;
-      detail.textContent = `${network.security === "unencrypted" ? "Open" : "Protected"}${strength}`;
-      button.append(name, detail);
-      button.addEventListener("click", () => selectNetwork(network));
-      list.append(button);
-    }
-  } catch (error) {
-    status.textContent = "Scanning is unavailable. Enter the Wi-Fi name below.";
+    return await operation();
   } finally {
-    scanningNetworks = false;
-    scanAgain.disabled = false;
-    indicator.hidden = true;
-    document.getElementById("work-indicator-text").textContent = "";
-  }
-}
-
-function pairingErrorCopy(error, status) {
-  if (status === "expired" || error === "PAIRING_INTERRUPTED") {
-    return "The pairing code expired or the link was interrupted. No account was saved.";
-  }
-  const messages = {
-    AUTHENTICATION_FAILED: "WhatsApp did not confirm the linked account. No account was saved.",
-    WHATSAPP_UNREACHABLE: "The account linked, but WhatsApp connectivity could not be verified. No account was saved.",
-    CONVERSATIONS_UNAVAILABLE: "The account linked, but setup could not finish safely. No account was saved.",
-    STORE_CONFLICT: "A previous WhatsApp store needs attention before another account can be linked.",
-    CLEANUP_FAILED: "Private pairing cleanup needs attention before you try again.",
-    PAIRING_UNAVAILABLE: "WhatsApp pairing is temporarily unavailable. Try again in a moment.",
-    UNLINK_FAILED: "WhatsApp logout failed. The current linked account was preserved.",
-  };
-  return messages[error] || "Pairing did not finish. No account was saved.";
-}
-
-function schedulePoll(status, recipientStatus = null) {
-  window.clearTimeout(pollTimer);
-  pollTimer = activePairingStates.has(status) || recipientStatus === "testing"
-    ? window.setTimeout(currentState?.mode === "RUNTIME" ? loadRuntimeWhatsApp : loadState, 1500)
-    : null;
-}
-
-async function loadRuntimeWhatsApp() {
-  try {
-    const whatsapp = await request("/api/whatsapp");
-    const state = rememberState({
-      mode: "RUNTIME",
-      phase: whatsapp.status === "ready" ? "WHATSAPP_READY" : "WHATSAPP_PENDING",
-      whatsapp,
-    });
-    if (whatsapp.status === "ready") {
-      state.recipient_setup = await request("/api/recipients");
-      state.nfc_setup = { status: "idle", mapped_count: 0 };
-    }
-    applyWhatsAppState(state, { manage: true });
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-function setProof(id, complete) {
-  const row = document.getElementById(id);
-  row.classList.toggle("done", complete);
-  row.querySelector("span").textContent = complete ? "✓" : "○";
-}
-
-function applyRecipientState(recipient, nfcSummary = null) {
-  const summary = recipient || {
-    status: "choose",
-    default: null,
-    proof: { received: false, played: false, replied: false },
-  };
-  schedulePoll("ready", summary.status);
-  if (summary.status === "deferred") {
-    showView("deferred");
-    return;
-  }
-  if (summary.status === "error") {
-    showView("ready");
-    showError("Recipient setup is temporarily unavailable. Try again in a moment.");
-    pollTimer = window.setTimeout(loadState, 3000);
-    return;
-  }
-  if (summary.status === "testing") {
-    managerOpen = false;
-    document.getElementById("voice-recipient").textContent = summary.default?.label || "your recipient";
-    setProof("proof-received", summary.proof.received);
-    setProof("proof-played", summary.proof.played);
-    setProof("proof-replied", summary.proof.replied);
-    showView("voice-test");
-    return;
-  }
-  if (summary.status === "complete") {
-    if (nfcSummary && new Set([
-      "waiting", "choose", "already_paired", "success", "unavailable",
-    ]).has(nfcSummary.status)) {
-      loadNfc();
-      return;
-    }
-    document.getElementById("success-recipient").textContent = summary.default?.label || "your recipient";
-    if (managerOpen && recipientsData) {
-      renderRecipientManager(recipientsData);
-      showView("recipient-manager");
-    } else {
-      showView("voice-success");
-    }
-    return;
-  }
-  showView("ready");
-}
-
-function applyWhatsAppState(state, { manage = false } = {}) {
-  const whatsapp = state.whatsapp || {
-    status: "failed",
-    pairing_code: null,
-    phone_hint: null,
-    eligible_count: 0,
-    safe_error: "PAIRING_UNAVAILABLE",
-  };
-  schedulePoll(whatsapp.status);
-  if (state.phase === "WHATSAPP_READY" || whatsapp.status === "ready") {
-    document.getElementById("linked-account").textContent = whatsapp.phone_hint
-      ? `${whatsapp.phone_hint} is linked and connected.`
-      : "WhatsApp is linked and connected.";
-    const count = whatsapp.eligible_count;
-    document.getElementById("eligible-count").textContent = count === 1
-      ? "1 recent group or chat is ready for the next setup step."
-      : `${count} recent groups or chats are ready for the next setup step.`;
-    if (manage) {
-      showView("ready");
-    } else {
-      applyRecipientState(state.recipient_setup, state.nfc_setup);
-    }
-    return;
-  }
-  switch (whatsapp.status) {
-    case "idle":
-      showView("whatsapp");
-      break;
-    case "code_pending":
-      showView("code");
-      if (document.getElementById("pairing-code").textContent !== whatsapp.pairing_code) {
-        document.getElementById("copy-status").textContent = "";
-        document.getElementById("copy-pairing-code").textContent = "Copy code";
-      }
-      document.getElementById("pairing-code").textContent = whatsapp.pairing_code || "New code pending";
-      document.getElementById("code-status").textContent = "Waiting for you to enter this code in WhatsApp…";
-      break;
-    case "starting":
-      showView("pairing-progress");
-      document.getElementById("pairing-progress-copy").textContent = "Requesting a private pairing code…";
-      break;
-    case "bootstrapping":
-      showView("pairing-progress");
-      document.getElementById("pairing-progress-copy").textContent = "WhatsApp linked. Preparing the account safely…";
-      break;
-    case "verifying":
-      showView("pairing-progress");
-      document.getElementById("pairing-progress-copy").textContent = "Verifying the account and WhatsApp connection…";
-      break;
-    case "expired":
-    case "failed":
-    default:
-      showView("pairing-error");
-      document.getElementById("pairing-error-copy").textContent = pairingErrorCopy(
-        whatsapp.safe_error,
-        whatsapp.status,
-      );
-      document.getElementById("retry-pairing").textContent = whatsapp.safe_error === "CLEANUP_FAILED"
-        ? "Finish account cleanup"
-        : "Try again";
-  }
-}
-
-function recipientRow(recipient, actions = []) {
-  const row = document.createElement("li");
-  row.className = "recipient-row";
-  const copy = document.createElement("div");
-  const name = document.createElement("strong");
-  name.textContent = recipient.label;
-  const meta = document.createElement("span");
-  const tagCopy = recipient.card_count
-    ? ` · ${recipient.card_count} tag${recipient.card_count === 1 ? "" : "s"}`
-    : "";
-  const identity = recipient.secondary_label && recipient.secondary_label !== recipient.label
-    ? ` · ${recipient.secondary_label}`
-    : "";
-  const metadata = recipient.metadata_status === "unavailable"
-    ? " · name unavailable — refresh WhatsApp to retry"
-    : "";
-  meta.className = "recipient-secondary";
-  meta.textContent = recipient.is_default
-    ? `${recipient.kind} · default${identity}${metadata}${tagCopy}`
-    : `${recipient.kind}${identity}${metadata}${tagCopy}`;
-  copy.append(name, meta);
-  row.append(copy);
-  if (actions.length) {
-    const controls = document.createElement("div");
-    controls.className = "recipient-actions";
-    actions.forEach(({ action, label }) => {
-    const caseIds = {
-      "pair-card": ["BB-NFC-03"],
-      "make-default": ["BB-RECIP-07"],
-      remove: ["BB-RECIP-09", "BB-RECIP-10"],
-      allow: ["BB-RECIP-05"],
-      rename: ["BB-RECIP-11"],
-    }[action] || ["BB-RECIP-01"];
-    const button = acceptanceControl("button", ...caseIds);
-    button.type = "button";
-    button.className = action === "remove" ? "danger-button compact" : "compact";
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
     button.textContent = label;
-    if (action === "pair-card") button.disabled = Boolean(runtimePairing?.pending);
-    button.addEventListener("click", () => {
-      if (action === "pair-card") beginRuntimeNfc(recipient.token, recipient.label, button);
-      else if (action === "rename") beginRecipientRename(row, recipient);
-      else mutateRecipient(action, recipient.token, button);
-    });
-      controls.append(button);
-    });
-    row.append(controls);
-    if (runtimePairing?.token === recipient.token) {
-      const status = document.createElement("div");
-      status.className = "card-pairing-status";
-      status.tabIndex = -1;
-      status.setAttribute("role", "status");
-      status.setAttribute("aria-live", "polite");
-      const message = document.createElement("p");
-      message.className = "card-pairing-message";
-      message.textContent = runtimePairing.message;
-      status.append(message);
-      if (runtimePairing.pending && runtimePairing.attempt) {
-        const cancel = acceptanceControl("button", "BB-NFC-03");
-        cancel.type = "button";
-        cancel.className = "secondary compact";
-        cancel.textContent = "Cancel pairing";
-        cancel.addEventListener("click", () => runtimeNfcAction("/nfc/cancel-runtime"));
-        status.append(cancel);
-      }
-      row.append(status);
-    }
-  }
-  return row;
-}
-
-function beginRecipientRename(row, recipient) {
-  if (row.querySelector(".recipient-rename")) return;
-  const form = document.createElement("form");
-  form.className = "recipient-rename";
-  const label = document.createElement("label");
-  label.textContent = "Name";
-  const input = document.createElement("input");
-  input.name = "name";
-  input.type = "text";
-  input.maxLength = 80;
-  input.value = recipient.label === recipient.secondary_label ? "" : recipient.label;
-  input.placeholder = "Leave empty to use the phone number";
-  label.append(input);
-  const controls = document.createElement("div");
-  controls.className = "button-row";
-  const save = acceptanceControl("button", "BB-RECIP-11");
-  save.type = "submit";
-  save.className = "compact";
-  save.textContent = "Save";
-  const cancel = acceptanceControl("button", "BB-RECIP-11");
-  cancel.type = "button";
-  cancel.className = "secondary compact";
-  cancel.textContent = "Cancel";
-  cancel.addEventListener("click", () => form.remove());
-  controls.append(save, cancel);
-  form.append(label, controls);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    save.disabled = true;
-    try {
-      recipientsData = await formRequest("/recipients/rename", {
-        token: recipient.token,
-        name: input.value,
-      });
-      renderRecipientManager(recipientsData);
-      document.getElementById("manager-status").textContent = "Name saved.";
-    } catch (error) {
-      document.getElementById("manager-status").textContent = error.message;
-      save.disabled = false;
-    }
-  });
-  row.append(form);
-  input.focus();
-}
-
-function renderRecipientPicker(data) {
-  recipientsData = data;
-  const list = document.getElementById("recipient-list");
-  const choices = data.recipients.filter((recipient) => recipient.available);
-  list.replaceChildren(...choices.map((recipient) => recipientRow(
-    recipient,
-    [{ action: "select", label: "Choose" }],
-  )));
-  document.getElementById("recipient-empty").hidden = choices.length !== 0;
-}
-
-function renderRecipientManager(data) {
-  recipientsData = data;
-  document.getElementById("unpair-presented-nfc").hidden = currentState?.mode !== "RUNTIME";
-  document.getElementById("continue-nfc").textContent = currentState?.mode === "RUNTIME"
-    ? "Pair an NFC card"
-    : "Continue to NFC setup";
-  const configured = data.recipients.filter((recipient) => recipient.configured);
-  const available = data.recipients.filter((recipient) => recipient.available && !recipient.configured);
-  document.getElementById("configured-recipient-list").replaceChildren(...configured.map((recipient) => {
-    const actions = currentState?.mode === "RUNTIME"
-      ? [{ action: "pair-card", label: "Pair card" }]
-      : [];
-    if (!recipient.is_default) actions.push(
-      { action: "default", label: "Make default" },
-      { action: "remove", label: "Remove" },
-    );
-    if (recipient.kind === "person") actions.unshift({
-      action: "rename",
-      label: recipient.label === recipient.secondary_label ? "Add name" : "Rename",
-    });
-    return recipientRow(recipient, actions);
-  }));
-  document.getElementById("available-recipient-list").replaceChildren(
-    ...available.map((recipient) => recipientRow(
-      recipient,
-      [{ action: "add", label: "Allow" }],
-    )),
-  );
-  document.getElementById("manager-empty").hidden = available.length !== 0;
-}
-
-async function loadRecipients({ refresh = false, manager = false } = {}) {
-  const status = document.getElementById(manager ? "manager-status" : "recipient-status");
-  status.textContent = refresh ? "Refreshing WhatsApp…" : "Loading…";
-  try {
-    const data = refresh
-      ? await formRequest("/recipients/refresh")
-      : await request("/api/recipients");
-    if (manager) renderRecipientManager(data);
-    else renderRecipientPicker(data);
-    status.textContent = refresh ? "WhatsApp refreshed." : "";
-    if (manager && runtimePairing?.pending && runtimePairing.attempt) {
-      window.clearTimeout(nfcPollTimer);
-      nfcPollTimer = window.setTimeout(() => pollRuntimeNfc(), 0);
-    }
-    return data;
-  } catch (error) {
-    status.textContent = error.message;
-    throw error;
   }
 }
 
-async function continueRecipientSetup() {
-  try {
-    const data = await loadRecipients();
-    if (["testing", "complete"].includes(data.status)) {
-      applyRecipientState(data);
-    } else {
-      showView("recipients");
-    }
-  } catch (error) {
-    showError(error.message);
-  }
+function setupProgress(state) {
+  if (state.mode === "RUNTIME") return state.setup;
+  const peer = state.peer || { status: "unpaired" };
+  const voice = state.voice_test || { status: "unpaired" };
+  return {
+    wifi: ["PEER_PENDING", "PEER_READY"].includes(state.phase) ? "complete" : "attention",
+    peer: peer.status === "paired" ? "complete" : "attention",
+    voice_test: voice.status === "complete" ? "complete" : "attention",
+  };
 }
 
-async function changeTestRecipient() {
-  window.clearTimeout(pollTimer);
-  try {
-    await loadRecipients();
-    showView("recipients");
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-async function mutateRecipient(action, token, button = null) {
-  if (button) button.disabled = true;
-  showError("");
-  try {
-    const data = await formRequest(`/recipients/${action}`, { token });
-    recipientsData = data;
-    if (action === "select") {
-      rememberState({ recipient_setup: data });
-      history.replaceState(null, "", "#continue");
-      applyRecipientState(data);
-    } else {
-      renderRecipientManager(data);
-      document.getElementById("manager-status").textContent = action === "default"
-        ? "Default changed."
-        : "Saved.";
-    }
-  } catch (error) {
-    showError(error.message);
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-async function mutateRecipientNumber(event, action) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector('button[type="submit"]');
-  const fields = new FormData(form);
-  const phone = fields.get("phone");
-  const name = fields.get("name") || "";
-  const manager = action === "add";
-  const status = document.getElementById(manager ? "manager-status" : "recipient-status");
-  button.disabled = true;
-  showError("");
-  status.textContent = "Saving…";
-  try {
-    const data = await formRequest(`/recipients/${action}-number`, { phone, name });
-    recipientsData = data;
-    form.reset();
-    if (manager) {
-      renderRecipientManager(data);
-      status.textContent = "Number allowed.";
-    } else {
-      rememberState({ recipient_setup: data });
-      history.replaceState(null, "", "#continue");
-      applyRecipientState(data);
-    }
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function deferRecipients() {
-  showError("");
-  try {
-    applyRecipientState(await formRequest("/recipients/defer"));
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-function setRuntimePairingMessage(message) {
-  document.getElementById("manager-status").textContent = message;
-  if (!runtimePairing) return;
-  runtimePairing.message = message;
-  const list = document.getElementById("configured-recipient-list");
-  const status = list.querySelector(".card-pairing-message");
-  if (status) status.textContent = message;
-}
-
-async function beginRuntimeNfc(token, label, button) {
-  if (runtimePairing?.pending) return;
-  const generation = ++runtimePairingGeneration;
-  window.clearTimeout(nfcPollTimer);
-  runtimePairing = { token, label, pending: true, message: `Starting card pairing for ${label}…` };
-  renderRecipientManager(recipientsData);
-  document.getElementById("configured-recipient-list").querySelector(".card-pairing-status")?.focus();
-  button.disabled = true;
-  try {
-    const result = await formRequest("/nfc/enroll", { token });
-    if (generation !== runtimePairingGeneration) return;
-    runtimePairing.attempt = result.attempt;
-    if (!result.attempt) throw new Error("Pairing was not confirmed. Try again.");
-    renderRecipientManager(recipientsData);
-    document.getElementById("cancel-runtime-nfc").hidden = false;
-    setRuntimePairingMessage(`Hold a card over Button Box for ${label}. You have two minutes.`);
-    pollRuntimeNfc(generation);
-  } catch (error) {
-    if (generation === runtimePairingGeneration) {
-      runtimePairing.pending = false;
-      setRuntimePairingMessage(error.message);
-      renderRecipientManager(recipientsData);
-    }
-  }
-}
-
-async function pollRuntimeNfc(generation = runtimePairingGeneration) {
-  window.clearTimeout(nfcPollTimer);
-  if (!runtimePairing?.attempt) return;
-  try {
-    const state = await request(`/api/nfc-runtime?attempt=${encodeURIComponent(runtimePairing.attempt)}`);
-    if (generation !== runtimePairingGeneration) return;
-    if (state.status === "waiting") {
-      setRuntimePairingMessage(state.healthy
-        ? `Hold a card over Button Box for ${runtimePairing.label}. Waiting for a scan…`
-        : "Waiting for the NFC reader. Check its connection if this continues.");
-      nfcPollTimer = window.setTimeout(() => pollRuntimeNfc(generation), 800);
-    } else {
-      runtimePairing.pending = false;
-      document.getElementById("cancel-runtime-nfc").hidden = true;
-      setRuntimePairingMessage(state.status === "success"
-        ? `Card linked to ${runtimePairing.label} ✓`
-        : "Pairing ended without confirmation. Try pairing the card again.");
-      const data = await request("/api/recipients");
-      if (generation === runtimePairingGeneration) renderRecipientManager(data);
-    }
-  } catch (_error) {
-    if (generation !== runtimePairingGeneration) return;
-    setRuntimePairingMessage("Cannot check pairing. Reconnecting…");
-    nfcPollTimer = window.setTimeout(() => pollRuntimeNfc(generation), 2000);
-  }
-}
-
-async function runtimeNfcAction(path) {
-  ++runtimePairingGeneration;
-  window.clearTimeout(nfcPollTimer);
-  const status = document.getElementById("manager-status");
-  try {
-    await formRequest(path);
-    if (runtimePairing) runtimePairing.pending = false;
-    window.clearTimeout(nfcPollTimer);
-    document.getElementById("cancel-runtime-nfc").hidden = true;
-    await loadRecipients({ manager: true });
-    status.textContent = path.includes("unpair") ? "Presented card unpaired." : "Card pairing cancelled.";
-    setRuntimePairingMessage(status.textContent);
-  } catch (error) {
-    setRuntimePairingMessage(error.message);
-    if (runtimePairing?.pending) {
-      nfcPollTimer = window.setTimeout(() => pollRuntimeNfc(), 2000);
-    }
-  }
-}
-
-function scheduleNfcPoll(active = true) {
-  window.clearTimeout(nfcPollTimer);
-  nfcPollTimer = active ? window.setTimeout(loadNfc, 700) : null;
-}
-
-function nfcRecipientRow(recipient) {
-  const row = recipientRow(recipient);
-  const button = acceptanceControl("button", "BB-NFC-03");
-  button.type = "button";
-  button.className = "compact";
-  button.textContent = "Choose";
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    document.getElementById("nfc-choose-status").textContent = "Saving…";
-    try {
-      renderNfc(await formRequest("/nfc/assign", { token: recipient.token }));
-    } catch (error) {
-      document.getElementById("nfc-choose-status").textContent = error.message;
-      button.disabled = false;
-    }
-  });
-  row.append(button);
-  return row;
-}
-
-async function allowNfcRecipient(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector('button[type="submit"]');
-  const status = document.getElementById("nfc-allow-status");
-  if (button.disabled) return;
-  button.disabled = true;
-  status.textContent = "Saving…";
-  try {
-    // Reuse the same allowed-recipient boundary; do not select a default,
-    // restart NFC, or assign the captured tag without an explicit Choose.
-    recipientsData = await formRequest("/recipients/add-number", {
-      phone: new FormData(form).get("phone"),
-      name: new FormData(form).get("name") || "",
-    });
-    form.reset();
-    const data = await request("/api/nfc");
-    renderNfc(data);
-    status.textContent = "Number allowed. Choose it above to pair this tag.";
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function renderNfc(data) {
-  nfcData = data;
-  const mapped = data.mapped_count;
-  const countCopy = mapped === 1 ? "1 tag paired." : `${mapped} tags paired.`;
-  switch (data.status) {
-    case "waiting": {
-      showView("nfc");
-      document.getElementById("nfc-waiting-status").textContent = data.remove_tag
-        ? "Remove the last tag before presenting another."
-        : "Waiting for a tag…";
-      document.getElementById("nfc-count").textContent = countCopy;
-      const finish = document.getElementById("finish-nfc");
-      finish.textContent = mapped ? "Done" : "Skip NFC setup";
-      finish.dataset.intent = mapped ? "done" : "skip";
-      scheduleNfcPoll();
-      break;
-    }
-    case "choose":
-      showView("nfc-choose");
-      document.getElementById("nfc-recipient-list").replaceChildren(
-        ...data.recipients.map(nfcRecipientRow),
-      );
-      document.getElementById("nfc-choose-status").textContent = data.sound_warning
-        ? "Tag detected, but the read sound could not play."
-        : "";
-      scheduleNfcPoll();
-      break;
-    case "already_paired":
-      showView("nfc-mapped");
-      document.getElementById("nfc-mapped-recipient").textContent = data.recipient?.label || "a recipient";
-      scheduleNfcPoll();
-      break;
-    case "success":
-      showView("nfc-success");
-      document.getElementById("nfc-success-recipient").textContent = data.recipient?.label || "your recipient";
-      document.getElementById("nfc-sound-warning").hidden = !data.sound_warning;
-      scheduleNfcPoll(false);
-      break;
-    case "unavailable":
-      showView("nfc-unavailable");
-      document.getElementById("nfc-unavailable-copy").textContent = mapped
-        ? "Check the reader connection and try again. Your saved tag mappings are preserved."
-        : "Check the reader connection and try again. You can also skip NFC setup; the default recipient will still work.";
-      document.getElementById("skip-unavailable-nfc").textContent = mapped
-        ? "Done"
-        : "Skip NFC setup";
-      document.getElementById("skip-unavailable-nfc").dataset.intent = mapped
-        ? "done"
-        : "skip";
-      scheduleNfcPoll(false);
-      break;
-    case "idle":
-    default:
-      scheduleNfcPoll(false);
-  }
-}
-
-async function loadNfc() {
-  try {
-    renderNfc(await request("/api/nfc"));
-  } catch (error) {
-    showError(error.message);
-    showView("nfc-unavailable");
-    scheduleNfcPoll(false);
-  }
-}
-
-async function openNfc() {
-  showError("");
-  try {
-    renderNfc(await formRequest("/nfc/start"));
-  } catch (error) {
-    showError(error.message);
-    showView("nfc-unavailable");
-  }
-}
-
-async function nfcAction(path) {
-  showError("");
-  try {
-    renderNfc(await formRequest(path));
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-async function backToRecipients() {
-  window.clearTimeout(nfcPollTimer);
-  try {
-    await formRequest("/nfc/cancel");
-    managerOpen = true;
-    await loadRecipients({ manager: true });
-    showView("recipient-manager");
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-async function completeOnboarding(intent) {
-  window.clearTimeout(nfcPollTimer);
-  showError("");
-  try {
-    await formRequest("/onboarding/complete", { intent });
-    showView("complete");
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-function applyState(state) {
-  showError("");
-  const change = document.getElementById("change-network");
-  const failureRecheck = document.getElementById("failure-recheck");
-  const tryAgain = document.getElementById("try-again");
-  change.hidden = state.mode !== "HOME";
-  failureRecheck.hidden = state.mode !== "HOME";
-  tryAgain.hidden = state.mode !== "HOTSPOT";
-  switch (state.phase) {
-    case "WIFI_SELECT":
-      showView("wifi");
-      if (!networkScanAttempted) scanNetworks();
-      break;
-    case "WIFI_CONNECTING":
-      showView("checking");
-      break;
-    case "WIFI_ASSOCIATED":
-      if (state.safe_error) {
-        showView("failed");
-        document.getElementById("failure-copy").textContent = "Wi-Fi connected, but internet is unavailable. Check again or choose another network.";
-      } else {
-        showView("checking");
-      }
-      break;
-    case "WIFI_FAILED":
-      showView("failed");
-      document.getElementById("failure-copy").textContent = state.safe_error === "ASSOCIATION_FAILED"
-        ? "Button Box could not join that Wi-Fi network. Check its name and password."
-        : "Wi-Fi connected, but internet is unavailable. Check again or choose another network.";
-      break;
-    case "WHATSAPP_PENDING":
-    case "WHATSAPP_READY":
-      applyWhatsAppState(state);
-      break;
-    default:
-      showView("wifi");
-  }
-}
-
-function taskStatus(label, status, route = "#continue") {
+function taskStatus(label, status, route) {
   const item = document.createElement("li");
   item.className = "task-row";
   const link = acceptanceControl("a", "BB-SETUP-01");
@@ -867,63 +107,39 @@ function taskStatus(label, status, route = "#continue") {
   return item;
 }
 
-function setupProgress(state) {
-  if (state.mode === "RUNTIME") return state.setup;
-  const wifiComplete = ["WHATSAPP_PENDING", "WHATSAPP_READY"].includes(state.phase);
-  const whatsappComplete = state.phase === "WHATSAPP_READY" || state.whatsapp?.status === "ready";
-  const recipient = state.recipient_setup || {};
-  const proof = recipient.proof || {};
-  return {
-    wifi: wifiComplete ? "complete" : "attention",
-    whatsapp: whatsappComplete ? "complete" : "attention",
-    recipient: recipient.default ? "complete" : "attention",
-    first_message: proof.received && proof.played && proof.replied ? "complete" : "attention",
-    nfc: (state.nfc_setup?.mapped_count || 0) > 0 ? "complete" : "optional",
-  };
-}
-
 function renderSetup(state) {
   const progress = setupProgress(state);
-  const activeSetup = state.mode !== "RUNTIME";
   document.getElementById("required-tasks").replaceChildren(
-    taskStatus("Connect Wi-Fi", progress.wifi, activeSetup ? "#continue" : "#advanced"),
-    taskStatus("Link WhatsApp", progress.whatsapp, "#whatsapp"),
-    taskStatus("Choose a default recipient", progress.recipient, activeSetup ? "#continue" : "#advanced"),
-    taskStatus("Receive, play, record, and send a test message", progress.first_message, activeSetup ? "#continue" : "#activity"),
+    taskStatus("Connect Wi-Fi", progress.wifi, "#continue"),
+    taskStatus("Pair exactly two boxes", progress.peer, "#peer"),
+    taskStatus("Receive, play, and reply to a test message", progress.voice_test, "#voice-test"),
   );
   document.getElementById("optional-tasks").replaceChildren(
-    taskStatus("Pair NFC cards", progress.nfc, activeSetup ? "#continue" : "#advanced"),
     taskStatus("Personalize button, sounds, and quiet hours", "optional", "#settings"),
   );
-}
-
-function showMainRoute(name) {
-  showView(name);
-  if (currentState?.mode && name === "setup") renderSetup(currentState);
-  if (currentState?.mode && name === "home") renderHome(currentState);
 }
 
 function renderHome(state) {
   const progress = setupProgress(state);
   const runtimeRunning = state.mode === "RUNTIME" && state.health?.runtime === "running";
-  const ready = runtimeRunning
-    && [progress.wifi, progress.whatsapp, progress.recipient, progress.first_message]
-      .every((status) => status === "complete");
+  const ready = runtimeRunning && Object.values(progress).every((value) => value === "complete");
   document.getElementById("home-attention").hidden = ready;
-  document.getElementById("home-summary").textContent = ready && state.mode === "RUNTIME"
-    ? "Connected and set up for voice messages. Say hello to someone you love."
+  document.getElementById("home-summary").textContent = ready
+    ? "Connected and set up for private voice messages between your two boxes."
     : "A few small steps to bring your people closer. Pick up where you left off.";
   document.getElementById("home-wifi").textContent = progress.wifi === "complete"
     ? `Connected${state.health?.network_name ? ` · ${state.health.network_name}` : ""}`
     : "Needs attention";
-  document.getElementById("home-whatsapp").textContent = progress.whatsapp === "complete" ? "Linked" : "Needs attention";
+  const peerHealth = state.health?.peer;
+  document.getElementById("home-peer").textContent = peerHealth === "reachable"
+    ? "Reachable"
+    : progress.peer === "complete" ? "Paired · degraded" : "Needs attention";
   document.getElementById("home-runtime").textContent = state.mode === "RUNTIME"
-    ? (ready ? "Ready" : "Needs attention")
-    : "Setup in progress";
+    ? (ready ? "Ready" : "Needs attention") : "Setup in progress";
   for (const [id, complete] of [
     ["home-wifi", progress.wifi === "complete"],
-    ["home-whatsapp", progress.whatsapp === "complete"],
-    ["home-runtime", ready && state.mode === "RUNTIME"],
+    ["home-peer", progress.peer === "complete" && peerHealth !== "degraded"],
+    ["home-runtime", ready],
   ]) {
     const tile = document.getElementById(id).parentElement;
     tile.classList.toggle("good", complete);
@@ -932,7 +148,7 @@ function renderHome(state) {
 }
 
 function renderIdentity(state) {
-  const id = typeof state.box_id === "string" && /^BOX-[1-9][0-9]{0,8}$/.test(state.box_id)
+  const id = typeof state?.box_id === "string" && /^BOX-[1-9][0-9]{0,8}$/.test(state.box_id)
     ? state.box_id : null;
   const label = document.getElementById("box-id");
   const button = document.getElementById("copy-box-id");
@@ -942,6 +158,250 @@ function renderIdentity(state) {
   }
   label.textContent = id || "Not assigned";
   button.disabled = !id;
+}
+
+function renderAdvanced(state) {
+  const health = document.getElementById("advanced-health");
+  health.replaceChildren();
+  for (const [label, value] of [
+    ["Runtime", state.mode === "RUNTIME" ? (state.health?.runtime === "running" ? "Running" : "Needs attention") : "Setup mode"],
+    ["Peer", state.health?.peer || "Needs attention"],
+    ["Software", state.health?.software_version || "Installed"],
+  ]) {
+    const card = document.createElement("div");
+    card.className = "status-card";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const status = document.createElement("strong");
+    status.textContent = value;
+    card.append(name, status);
+    health.append(card);
+  }
+}
+
+function applyPhase(state) {
+  document.getElementById("change-network").hidden = state.mode !== "HOME";
+  document.getElementById("failure-recheck").hidden = state.mode !== "HOME";
+  document.getElementById("try-again").hidden = state.mode !== "HOTSPOT";
+  switch (state.phase) {
+    case "WIFI_SELECT":
+      showView("wifi");
+      if (!networkScanAttempted) scanNetworks();
+      break;
+    case "WIFI_CONNECTING":
+    case "WIFI_ASSOCIATED":
+      if (state.safe_error) {
+        document.getElementById("failure-copy").textContent = "Wi-Fi connected, but internet is unavailable. Check again or choose another network.";
+        showView("failed");
+      } else {
+        showView("checking");
+      }
+      break;
+    case "WIFI_FAILED":
+      document.getElementById("failure-copy").textContent = state.safe_error === "ASSOCIATION_FAILED"
+        ? "Button Box could not join that Wi-Fi network. Check its name and password."
+        : "Wi-Fi connected, but internet is unavailable. Check again or choose another network.";
+      showView("failed");
+      break;
+    default:
+      continueSetup();
+  }
+}
+
+function peerLabel() {
+  return currentState?.peer?.peer_label || currentState?.voice_test?.peer_label || "your peer box";
+}
+
+function syncOfferState() {
+  const peer = currentState?.peer;
+  const matching = peer?.status === "offer"
+    && currentOfferPhrase
+    && currentOfferId
+    && peer.offer_id === currentOfferId;
+  if (!matching) {
+    currentOfferPhrase = null;
+    currentOfferId = null;
+    document.getElementById("pairing-phrase").textContent = "";
+  }
+}
+
+function continueSetup() {
+  syncOfferState();
+  const progress = setupProgress(currentState);
+  if (progress.wifi !== "complete") {
+    location.hash = "continue";
+    applyPhase(currentState);
+    return;
+  }
+  if (currentState.peer?.status === "offer" && currentOfferPhrase) {
+    location.hash = "offer";
+    renderOffer();
+    return;
+  }
+  if (progress.peer !== "complete") {
+    location.hash = "peer";
+    renderPeerManager();
+    return;
+  }
+  if (progress.voice_test === "complete") {
+    document.getElementById("success-recipient").textContent = peerLabel();
+    document.getElementById("finish-setup").textContent = currentState.mode === "RUNTIME" ? "Back home" : "Finish setup";
+    location.hash = "voice-success";
+    showView("voice-success");
+    return;
+  }
+  location.hash = "voice-test";
+  renderVoiceTest();
+}
+
+function renderPeerManager() {
+  const peer = currentState.peer || { status: "unpaired", peer_label: null };
+  const status = document.getElementById("peer-status");
+  if (peer.status === "paired") {
+    status.textContent = `Paired with ${peerLabel()}. Messages use only this fixed peer.`;
+  } else if (peer.status === "offer") {
+    status.textContent = currentOfferPhrase
+      ? "Your one-time offer is ready for the other box."
+      : "An offer is active. Create a new offer only after it expires or is cancelled.";
+  } else if (peer.status === "failed") {
+    status.textContent = "Peer setup is temporarily unavailable. Try again shortly.";
+  } else {
+    status.textContent = "No peer box is paired.";
+  }
+  document.getElementById("create-offer").hidden = peer.status !== "unpaired";
+  document.getElementById("show-join").hidden = peer.status !== "unpaired";
+  document.getElementById("unpair-peer").hidden = peer.status !== "paired";
+  showView("peer");
+}
+
+function renderOffer() {
+  syncOfferState();
+  if (!currentOfferPhrase) {
+    location.hash = "peer";
+    renderPeerManager();
+    return;
+  }
+  location.hash = "offer";
+  document.getElementById("pairing-phrase").textContent = currentOfferPhrase;
+  document.getElementById("offer-status").textContent = "Waiting for the other box to join and confirm…";
+  showView("offer");
+}
+
+function setProof(id, complete) {
+  const row = document.getElementById(id);
+  row.classList.toggle("good", complete);
+  row.classList.toggle("attention", !complete);
+  row.querySelector("span").textContent = complete ? "●" : "○";
+}
+
+function renderVoiceTest() {
+  const voice = currentState.voice_test || {
+    status: "testing", proof: { received: false, played: false, replied: false },
+  };
+  const proof = voice.proof || {};
+  document.getElementById("voice-recipient").textContent = peerLabel();
+  setProof("proof-received", proof.received === true);
+  setProof("proof-played", proof.played === true);
+  setProof("proof-replied", proof.replied === true);
+  document.getElementById("complete-setup").hidden = voice.status !== "complete" || currentState.mode === "RUNTIME";
+  document.getElementById("voice-status").textContent = voice.status === "complete"
+    ? "Both directions are proven. Finish setup when you are ready."
+    : "Keep this page open while you use Button Box.";
+  showView("voice-test");
+}
+
+async function startOffer() {
+  const button = document.getElementById("create-offer");
+  showError("");
+  try {
+    const result = await withBusy(button, () => formRequest("/peer/offer/start"));
+    currentOfferPhrase = result.pairing_phrase;
+    currentOfferId = result.offer_id;
+    currentState = currentState || {};
+    currentState.peer = result;
+    location.hash = "offer";
+    renderOffer();
+    await loadState();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function cancelOffer() {
+  const button = document.getElementById("cancel-offer");
+  showError("");
+  try {
+    await withBusy(button, () => formRequest("/peer/offer/cancel"));
+    currentOfferPhrase = null;
+    currentOfferId = null;
+    document.getElementById("pairing-phrase").textContent = "";
+    await loadState();
+    location.hash = "peer";
+    renderPeerManager();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function joinPeer(event) {
+  event.preventDefault();
+  const button = document.getElementById("join-peer");
+  const status = document.getElementById("join-status");
+  status.textContent = "";
+  const phrase = document.getElementById("pairing-phrase-input").value.trim();
+  try {
+    await withBusy(button, () => formRequest("/peer/join", { phrase }));
+    currentOfferPhrase = null;
+    currentOfferId = null;
+    document.getElementById("pairing-phrase-input").value = "";
+    location.hash = "voice-test";
+    await loadState();
+    continueSetup();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+async function unpairPeer() {
+  if (!window.confirm("Unpair this box? Pending work from the old pair will not be sent to a new peer.")) return;
+  const button = document.getElementById("unpair-peer");
+  showError("");
+  try {
+    const fields = currentState.unpair_token ? { token: currentState.unpair_token } : {};
+    await withBusy(button, () => formRequest("/peer/unpair", fields));
+    currentOfferPhrase = null;
+    currentOfferId = null;
+    await loadState();
+    location.hash = "peer";
+    renderPeerManager();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function startVoiceTest() {
+  const button = document.getElementById("start-voice-test");
+  showError("");
+  try {
+    currentState.voice_test = await withBusy(button, () => formRequest("/peer/voice-test"));
+    location.hash = "voice-test";
+    renderVoiceTest();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function completeSetup() {
+  const button = document.getElementById("complete-setup");
+  showError("");
+  try {
+    await withBusy(button, () => formRequest("/peer/complete"));
+    location.hash = "complete";
+    showView("complete");
+    window.setTimeout(loadState, 3500);
+  } catch (error) {
+    showError(error.message);
+  }
 }
 
 function populateSettings(payload) {
@@ -958,7 +418,6 @@ function populateSettings(payload) {
   document.getElementById("quiet-start").value = value.quiet_hours.start;
   document.getElementById("quiet-end").value = value.quiet_hours.end;
   document.getElementById("timezone").value = value.timezone;
-  document.getElementById("nfc-beep").checked = value.nfc_confirmation_beep;
   document.getElementById("settings-attention").hidden = !payload.attention;
   const suggested = Intl.DateTimeFormat().resolvedOptions().timeZone;
   document.getElementById("timezone-help").textContent = suggested && suggested !== value.timezone
@@ -991,7 +450,8 @@ function settingsCandidate() {
       start: document.getElementById("quiet-start").value,
       end: document.getElementById("quiet-end").value,
     },
-    nfc_confirmation_beep: document.getElementById("nfc-beep").checked,
+    // Retained only because deployed settings documents already contain it.
+    nfc_confirmation_beep: currentSettings.nfc_confirmation_beep,
   };
 }
 
@@ -1013,7 +473,8 @@ async function saveSettings(event) {
     populateSettings(payload);
     status.textContent = "Settings saved. Changes apply at the next idle interaction.";
   } catch (error) {
-    status.textContent = error.status === 409 ? `${error.message} Your unsaved choices were not overwritten.` : error.message;
+    status.textContent = error.status === 409
+      ? `${error.message} Your unsaved choices were not overwritten.` : error.message;
   }
 }
 
@@ -1034,11 +495,9 @@ function activityMessageList(items, kind) {
     row.className = "activity-row";
     const copy = document.createElement("div");
     const title = document.createElement("strong");
-    const mediaLabel = kind === "played" ? item.media_kind === "video_soundtrack" ? "Video soundtrack · " : "Voice message · " : "";
-    title.textContent = `${mediaLabel}${item.sender} · ${item.chat}`;
+    title.textContent = `${kind === "played" ? "Voice message · " : ""}${item.sender} · ${item.chat}`;
     const meta = document.createElement("span");
-    const timeLabel = kind === "played" ? "Played " : "";
-    meta.textContent = `${timeLabel}${new Date(item.ts * 1000).toLocaleString()} · ${formatDuration(item.dur)}`;
+    meta.textContent = `${kind === "played" ? "Played " : ""}${new Date(item.ts * 1000).toLocaleString()} · ${formatDuration(item.dur)}`;
     copy.append(title, meta);
     const audio = document.createElement("audio");
     audio.controls = true;
@@ -1085,16 +544,23 @@ async function loadActivity() {
     document.getElementById("activity-summary").replaceChildren(...cards.map(([label, value]) => {
       const card = document.createElement("div");
       card.className = "status-card";
-      const name = document.createElement("span"); name.textContent = label;
-      const count = document.createElement("strong"); count.textContent = String(value);
-      card.append(name, count); return card;
+      const name = document.createElement("span");
+      name.textContent = label;
+      const count = document.createElement("strong");
+      count.textContent = String(value);
+      card.append(name, count);
+      return card;
     }));
     const timeline = document.getElementById("activity-timeline");
     timeline.replaceChildren(...data.interactions.map((item) => {
-      const row = document.createElement("article"); row.className = "activity-row";
-      const title = document.createElement("strong"); title.textContent = item.outcome_label;
-      const meta = document.createElement("span"); meta.textContent = `${item.flow === "standalone" ? "New message · " : item.flow === "reply" ? "Reply · " : ""}${new Date(item.ts * 1000).toLocaleString()}`;
-      row.append(title, meta); return row;
+      const row = document.createElement("article");
+      row.className = "activity-row";
+      const title = document.createElement("strong");
+      title.textContent = item.outcome_label;
+      const meta = document.createElement("span");
+      meta.textContent = `${item.flow === "standalone" ? "New message · " : item.flow === "reply" ? "Reply · " : ""}${new Date(item.ts * 1000).toLocaleString()}`;
+      row.append(title, meta);
+      return row;
     }));
     if (!data.interactions.length) timeline.textContent = "No activity yet. Events will appear here as you use Button Box.";
     document.getElementById("activity-queue").replaceChildren(activityMessageList(data.queue, "queue"));
@@ -1106,88 +572,70 @@ async function loadActivity() {
   }
 }
 
-async function loadAdvanced() {
-  const health = document.getElementById("advanced-health");
-  health.replaceChildren();
-  const runtime = document.createElement("div"); runtime.className = "status-card";
-  const runtimeStatus = currentState?.mode !== "RUNTIME" ? "Setup mode"
-    : currentState.health?.runtime === "running" ? "Running" : "Needs attention";
-  runtime.innerHTML = `<span>Runtime</span><strong>${runtimeStatus}</strong>`;
-  const version = document.createElement("div"); version.className = "status-card";
-  const versionLabel = document.createElement("span"); versionLabel.textContent = "Software";
-  const versionValue = document.createElement("strong"); versionValue.textContent = currentState?.health?.software_version || "Installed";
-  version.append(versionLabel, versionValue);
-  health.append(runtime, version);
-  if (currentState?.mode !== "RUNTIME") {
-    document.getElementById("listener-profiles").textContent = "Listener profiles become available after setup.";
-    return;
-  }
+async function copyText(text, button, status, successMessage) {
   try {
-    const contacts = await request("/api/contacts");
-    const profiles = Object.entries(contacts.listeners || {});
-    document.getElementById("listener-profiles").replaceChildren(...(profiles.length ? profiles.map(([jid, profile]) => {
-      const row = document.createElement("article"); row.className = "activity-row";
-      const name = document.createElement("strong"); name.textContent = profile.name;
-      const meta = document.createElement("span"); meta.textContent = profile.listened_clip ? "Custom listened sound" : "Default listened sound";
-      const actions = document.createElement("div"); actions.className = "button-row";
-      const edit = acceptanceControl("button", "BB-ADV-01"); edit.type = "button"; edit.className = "secondary compact"; edit.textContent = "Edit";
-      edit.addEventListener("click", () => {
-        document.getElementById("listener-jid").value = jid;
-        document.getElementById("listener-name").value = profile.name;
-        document.getElementById("listener-clip").value = profile.listened_clip || "";
-        document.getElementById("listener-name").focus();
-      });
-      const remove = acceptanceControl("button", "BB-ADV-01"); remove.type = "button"; remove.className = "danger-button compact"; remove.textContent = "Remove";
-      remove.addEventListener("click", () => mutateListener({ action: "remove", jid }));
-      actions.append(edit, remove);
-      row.append(name, meta, actions); return row;
-    }) : [document.createTextNode("No listener profiles.")]));
-  } catch (error) {
-    document.getElementById("listener-profiles").textContent = error.message;
-  }
-}
-
-async function mutateListener(payload) {
-  const status = document.getElementById("listener-status");
-  status.textContent = "Saving…";
-  try {
-    await request("/api/listeners", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    await window.ButtonBoxClipboard.copyText(text, {
+      secure: window.isSecureContext,
+      clipboard: navigator.clipboard,
+      document,
     });
-    status.textContent = "Saved.";
-    await loadAdvanced();
+    button.textContent = "Copied";
+    status.textContent = successMessage;
   } catch (error) {
-    status.textContent = error.message;
+    status.textContent = "Press and hold the text to copy it manually.";
   }
 }
 
-async function saveListener(event) {
-  event.preventDefault();
-  await mutateListener({
-    action: "upsert",
-    jid: document.getElementById("listener-jid").value.trim(),
-    name: document.getElementById("listener-name").value.trim(),
-    listened_clip: document.getElementById("listener-clip").value.trim(),
-  });
+function selectNetwork(network) {
+  document.getElementById("ssid").value = network.ssid;
+  document.getElementById("ssid").focus();
+}
+
+async function scanNetworks() {
+  const button = document.getElementById("scan-again");
+  const status = document.getElementById("scan-status");
+  const indicator = document.getElementById("work-indicator");
+  networkScanAttempted = true;
+  button.disabled = true;
+  indicator.hidden = false;
+  document.getElementById("work-indicator-text").textContent = "Searching for nearby Wi-Fi…";
+  status.textContent = "Scanning for networks...";
+  try {
+    const data = await request("/api/networks");
+    const networks = data.networks || [];
+    const choices = networks.map((network) => {
+      const button = acceptanceControl("button", "BB-WIFI-01");
+      button.type = "button";
+      button.setAttribute("role", "listitem");
+      button.textContent = network.ssid;
+      button.addEventListener("click", () => selectNetwork(network));
+      return button;
+    });
+    document.getElementById("networks").replaceChildren(...choices);
+    status.textContent = networks.length ? "Choose a network or enter its name below." : "No networks found. Enter the Wi-Fi name below or scan again.";
+  } catch (error) {
+    status.textContent = `Wi-Fi scan is unavailable: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    indicator.hidden = true;
+    document.getElementById("work-indicator-text").textContent = "";
+  }
 }
 
 async function changeWifi(event) {
   event.preventDefault();
   const status = document.getElementById("wifi-change-status");
   const security = document.querySelector('[name="new_wifi_security"]:checked').value;
-  const payload = {
-    ssid: document.getElementById("new-wifi-name").value,
-    password: security === "open" ? "" : document.getElementById("new-wifi-password").value,
-    security,
-  };
   status.textContent = "Starting the network checks…";
   try {
     const result = await request("/api/wifi-change", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ssid: document.getElementById("new-wifi-name").value,
+        password: security === "open" ? "" : document.getElementById("new-wifi-password").value,
+        security,
+      }),
     });
     status.textContent = result.message;
   } catch (error) {
@@ -1209,152 +657,80 @@ async function ringNow() {
   }
 }
 
-async function route() {
+async function route({ background = false } = {}) {
   renderIdentity(currentState);
-  const routeName = location.hash.slice(1) || "home";
-  const navRoute = ["continue", "whatsapp", "recipient-picker", "recipients"].includes(routeName)
-    ? (currentState.mode === "RUNTIME" ? "advanced" : "setup") : routeName;
+  const requested = location.hash.slice(1) || "home";
   document.querySelectorAll("[data-route]").forEach((link) => {
+    const navRoute = ["continue", "peer", "voice-test"].includes(requested)
+      ? (currentState.mode === "RUNTIME" ? "advanced" : "setup") : requested;
     link.setAttribute("aria-current", link.dataset.route === navRoute ? "page" : "false");
   });
-  window.clearTimeout(pollTimer);
-  window.clearTimeout(nfcPollTimer);
-  if (currentState.mode === "RUNTIME" && routeName === "continue") {
-    location.replace("#home");
+  if (requested === "continue") {
+    continueSetup();
     return;
   }
-  if (routeName === "whatsapp") {
-    if (currentState.mode === "RUNTIME") {
-      await loadRuntimeWhatsApp();
-    } else {
-      applyWhatsAppState(currentState, { manage: true });
-    }
+  if (requested === "peer") {
+    if (currentState.peer?.status === "offer" && currentOfferPhrase) renderOffer();
+    else renderPeerManager();
     return;
   }
-  if (routeName === "recipient-picker") {
-    await loadRecipients();
-    showView("recipients");
+  if (requested === "voice-test") {
+    continueSetup();
     return;
   }
-  if (routeName === "recipients") {
-    managerOpen = true;
-    await loadRecipients({ manager: true });
-    showView("recipient-manager");
+  if (requested === "join") {
+    showView("join");
     return;
   }
-  if (routeName === "continue") {
-    applyState(currentState);
+  if (requested === "complete") {
+    if (currentState.mode === "RUNTIME") showMainRoute("home");
+    else showView("complete");
     return;
   }
-  const selected = mainRoutes.has(routeName) ? routeName : "home";
-  showMainRoute(selected);
-  if (selected === "settings") await loadSettings();
-  if (selected === "activity") await loadActivity();
-  if (selected === "advanced") await loadAdvanced();
+  if (mainRoutes.has(requested)) {
+    showMainRoute(requested);
+    if (!background && requested === "settings") await loadSettings();
+    if (!background && requested === "activity") await loadActivity();
+    return;
+  }
+  applyPhase(currentState);
 }
 
-async function loadState() {
+async function loadState({ background = true } = {}) {
   if (loadingState) {
-    refreshAfterLoad = true;
+    refreshBackground = refreshBackground === null ? background : refreshBackground && background;
     return;
   }
   loadingState = true;
   try {
     currentState = await request("/api/state");
+    if (currentState.mode === "RUNTIME") {
+      const detail = await request("/api/peer");
+      currentState.peer = detail.peer;
+      currentState.voice_test = detail.voice_test;
+      currentState.health.peer = detail.health.peer;
+      currentState.setup.peer = detail.peer.status === "paired" ? "complete" : "attention";
+      currentState.setup.voice_test = detail.voice_test.status === "complete" ? "complete" : "attention";
+      currentState.unpair_token = detail.unpair_token;
+    }
+    syncOfferState();
     showError("");
-    await route();
+    await route({ background: background && !firstState });
+    if (firstState) {
+      firstState = false;
+      if (currentState.mode !== "RUNTIME") continueSetup();
+    }
   } catch (error) {
     showError(error.message);
-    window.clearTimeout(pollTimer);
-    pollTimer = window.setTimeout(loadState, 1500);
   } finally {
     loadingState = false;
-    if (refreshAfterLoad) {
-      refreshAfterLoad = false;
-      loadState();
+    window.clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(loadState, 2000);
+    if (refreshBackground !== null) {
+      const nextBackground = refreshBackground;
+      refreshBackground = null;
+      loadState({ background: nextBackground });
     }
-  }
-}
-
-async function pairWhatsApp(event) {
-  event.preventDefault();
-  const button = event.currentTarget.querySelector('button[type="submit"]');
-  const label = button.textContent;
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  button.textContent = "Working…";
-  showError("");
-  try {
-    const phone = document.getElementById("whatsapp-phone").value;
-    applyState(rememberState(await formRequest("/whatsapp/pair/start", { phone })));
-  } catch (error) {
-    showError(error.message);
-    document.getElementById("whatsapp-phone").focus();
-  } finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-    button.textContent = label;
-  }
-}
-
-async function cancelPairing() {
-  showError("");
-  try {
-    applyState(rememberState(await formRequest("/whatsapp/pair/cancel")));
-  } catch (error) {
-    showError(error.message);
-  }
-}
-
-async function copyText(text, button, status, successMessage) {
-  try {
-    await window.ButtonBoxClipboard.copyText(text, {
-      secure: window.isSecureContext,
-      clipboard: navigator.clipboard,
-      document,
-    });
-    button.textContent = "Copied";
-    status.textContent = successMessage;
-  } catch (error) {
-    status.textContent = "Press and hold the text to copy it manually.";
-  }
-}
-
-function copySetupUrl() {
-  const button = document.getElementById("copy-setup-url");
-  return copyText(
-    document.getElementById("setup-url").textContent.trim(),
-    button,
-    document.getElementById("setup-url-copy-status"),
-    "Setup URL copied.",
-  );
-}
-
-function copyPairingCode() {
-  const code = document.getElementById("pairing-code").textContent.trim();
-  if (!code || code === "New code pending") return;
-  return copyText(
-    code,
-    document.getElementById("copy-pairing-code"),
-    document.getElementById("copy-status"),
-    "Code copied. Switch to WhatsApp and paste it.",
-  );
-}
-
-async function unlinkWhatsApp(event) {
-  event.preventDefault();
-  const button = event.currentTarget.querySelector('button[type="submit"]');
-  button.disabled = true;
-  showError("");
-  try {
-    applyState(rememberState(await formRequest("/whatsapp/unlink", { confirm: "unlink" })));
-    document.getElementById("unlink-form").hidden = true;
-    document.getElementById("whatsapp-phone").value = "+";
-    document.getElementById("whatsapp-phone").focus();
-  } catch (error) {
-    showError(error.message);
-  } finally {
-    button.disabled = false;
   }
 }
 
@@ -1369,9 +745,7 @@ document.getElementById("try-again").addEventListener("click", () => {
   showView("wifi");
   scanNetworks();
 });
-for (const button of document.querySelectorAll("[data-recheck]")) {
-  button.addEventListener("click", loadState);
-}
+for (const button of document.querySelectorAll("[data-recheck]")) button.addEventListener("click", loadState);
 for (const radio of document.querySelectorAll('input[name="security"]')) {
   radio.addEventListener("change", () => {
     const open = document.querySelector('input[name="security"]:checked').value === "open";
@@ -1381,82 +755,40 @@ for (const radio of document.querySelectorAll('input[name="security"]')) {
     if (open) input.value = "";
   });
 }
-document.getElementById("whatsapp-form").addEventListener("submit", pairWhatsApp);
-document.getElementById("copy-setup-url").addEventListener("click", copySetupUrl);
-document.getElementById("copy-pairing-code").addEventListener("click", copyPairingCode);
-document.getElementById("cancel-pairing").addEventListener("click", cancelPairing);
-document.getElementById("cancel-progress").addEventListener("click", cancelPairing);
-document.getElementById("retry-pairing").addEventListener("click", async (event) => {
-  if (currentState?.whatsapp?.safe_error !== "CLEANUP_FAILED") {
-    showView("whatsapp");
-    document.getElementById("whatsapp-phone").focus();
-    return;
-  }
-  const button = event.currentTarget;
-  button.disabled = true;
-  showError("");
-  try {
-    applyState(rememberState(await formRequest("/whatsapp/unlink", { confirm: "unlink" })));
-    document.getElementById("whatsapp-phone").value = "+";
-    document.getElementById("whatsapp-phone").focus();
-  } catch (error) {
-    showError(error.message);
-  } finally {
-    button.disabled = false;
-  }
+document.getElementById("create-offer").addEventListener("click", startOffer);
+document.getElementById("show-join").addEventListener("click", () => {
+  location.hash = "join";
 });
-document.getElementById("show-unlink").addEventListener("click", () => {
-  const form = document.getElementById("unlink-form");
-  form.hidden = false;
-  form.querySelector('button[type="submit"]').focus();
+document.getElementById("cancel-join").addEventListener("click", () => {
+  location.hash = "peer";
+  renderPeerManager();
 });
-document.getElementById("keep-account").addEventListener("click", () => {
-  document.getElementById("unlink-form").hidden = true;
-  document.getElementById("show-unlink").focus();
+document.getElementById("cancel-offer").addEventListener("click", cancelOffer);
+document.getElementById("join-form").addEventListener("submit", joinPeer);
+document.getElementById("unpair-peer").addEventListener("click", unpairPeer);
+document.getElementById("start-voice-test").addEventListener("click", startVoiceTest);
+document.getElementById("complete-setup").addEventListener("click", completeSetup);
+document.getElementById("finish-setup").addEventListener("click", () => {
+  if (currentState.mode === "RUNTIME") {
+    location.hash = "home";
+    showMainRoute("home");
+  } else completeSetup();
 });
-document.getElementById("unlink-form").addEventListener("submit", unlinkWhatsApp);
-document.getElementById("continue-recipients").addEventListener("click", () => {
-  location.hash = "recipient-picker";
+document.getElementById("copy-pairing-phrase").addEventListener("click", () => {
+  if (!currentOfferPhrase) return;
+  return copyText(
+    currentOfferPhrase,
+    document.getElementById("copy-pairing-phrase"),
+    document.getElementById("copy-status"),
+    "Pairing phrase copied. Paste it on the other box.",
+  );
 });
-document.getElementById("refresh-recipients").addEventListener("click", () => loadRecipients({ refresh: true }));
-document.getElementById("defer-recipients").addEventListener("click", deferRecipients);
-document.getElementById("manual-default-form").addEventListener("submit", (event) => {
-  mutateRecipientNumber(event, "select");
-});
-document.getElementById("resume-recipients").addEventListener("click", continueRecipientSetup);
-document.getElementById("change-test-recipient").addEventListener("click", changeTestRecipient);
-document.getElementById("open-recipient-manager").addEventListener("click", async () => {
-  location.hash = "recipients";
-});
-document.getElementById("manager-refresh").addEventListener("click", () => loadRecipients({ refresh: true, manager: true }));
-document.getElementById("manual-allow-form").addEventListener("submit", (event) => {
-  mutateRecipientNumber(event, "add");
-});
-document.getElementById("nfc-allow-form").addEventListener("submit", allowNfcRecipient);
-document.getElementById("continue-nfc").addEventListener("click", () => {
-  if (currentState?.mode === "RUNTIME") {
-    document.getElementById("manager-status").textContent = "Choose Pair card beside a recipient.";
-  } else {
-    openNfc();
-  }
-});
-document.getElementById("unpair-presented-nfc").addEventListener("click", () => runtimeNfcAction("/nfc/unpair-presented"));
-document.getElementById("cancel-runtime-nfc").addEventListener("click", () => runtimeNfcAction("/nfc/cancel-runtime"));
-document.getElementById("back-from-nfc").addEventListener("click", backToRecipients);
-document.getElementById("back-from-unavailable").addEventListener("click", backToRecipients);
-document.getElementById("cancel-nfc-tag").addEventListener("click", backToRecipients);
-document.getElementById("cancel-mapped-tag").addEventListener("click", backToRecipients);
-document.getElementById("retry-nfc").addEventListener("click", () => nfcAction("/nfc/retry"));
-document.getElementById("reassign-nfc").addEventListener("click", () => nfcAction("/nfc/reassign"));
-document.getElementById("keep-nfc-pairing").addEventListener("click", () => nfcAction("/nfc/next"));
-document.getElementById("pair-another-nfc").addEventListener("click", () => nfcAction("/nfc/next"));
-document.getElementById("finish-nfc").addEventListener("click", (event) => {
-  completeOnboarding(event.currentTarget.dataset.intent || "skip");
-});
-document.getElementById("skip-unavailable-nfc").addEventListener("click", (event) => {
-  completeOnboarding(event.currentTarget.dataset.intent || "skip");
-});
-document.getElementById("done-nfc").addEventListener("click", () => completeOnboarding("done"));
+document.getElementById("copy-setup-url").addEventListener("click", () => copyText(
+  document.getElementById("setup-url").textContent.trim(),
+  document.getElementById("copy-setup-url"),
+  document.getElementById("setup-url-copy-status"),
+  "Setup URL copied.",
+));
 document.getElementById("settings-form").addEventListener("submit", saveSettings);
 document.getElementById("master-volume").addEventListener("input", (event) => {
   document.getElementById("volume-output").value = `${event.currentTarget.value}%`;
@@ -1479,14 +811,20 @@ document.getElementById("ring-now").addEventListener("click", ringNow);
 document.getElementById("copy-box-id").addEventListener("click", () => {
   const button = document.getElementById("copy-box-id");
   if (button.disabled) return;
-  return copyText(document.getElementById("box-id").textContent, button,
-    document.getElementById("box-id-status"), "Box ID copied.");
+  return copyText(
+    document.getElementById("box-id").textContent,
+    button,
+    document.getElementById("box-id-status"),
+    "Box ID copied.",
+  );
 });
 document.getElementById("skip-link").addEventListener("click", (event) => {
   event.preventDefault();
   document.getElementById("main").focus();
 });
-document.getElementById("listener-form").addEventListener("submit", saveListener);
+document.getElementById("manage-peer").addEventListener("click", () => {
+  location.hash = "peer";
+});
 document.getElementById("wifi-change-form").addEventListener("submit", changeWifi);
 document.querySelectorAll('[name="new_wifi_security"]').forEach((radio) => {
   radio.addEventListener("change", () => {
@@ -1497,26 +835,18 @@ document.querySelectorAll('[name="new_wifi_security"]').forEach((radio) => {
     if (!protectedNetwork) password.value = "";
   });
 });
-document.getElementById("manage-whatsapp").addEventListener("click", () => {
-  location.hash = "whatsapp";
-});
-document.getElementById("manage-recipients").addEventListener("click", async () => {
-  location.hash = "recipients";
-});
 document.querySelectorAll(".primary-nav a").forEach((link) => {
   link.addEventListener("click", () => {
     showMainRoute(link.dataset.route);
     document.querySelectorAll("[data-route]").forEach((item) => {
       item.setAttribute("aria-current", item === link ? "page" : "false");
     });
-    if (location.hash === `#${link.dataset.route}`) loadState();
+    if (location.hash === `#${link.dataset.route}`) loadState({ background: false });
   });
 });
 window.addEventListener("hashchange", () => {
-  // Completion replaces the setup server with runtime. A cached HOME state
-  // must not keep navigation (including Activity) stuck in the old mode.
   const requested = location.hash.slice(1);
   if (mainRoutes.has(requested)) showMainRoute(requested);
-  loadState();
+  loadState({ background: false });
 });
 loadState();

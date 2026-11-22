@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import grp
+import hashlib
 import hmac
 import http.client
 import ipaddress
@@ -168,6 +169,11 @@ def _phrase_document(offer):
         "label": offer["label"],
         "expires_at": offer["expires_at"],
     }
+
+
+def offer_public_id(offer):
+    """Return an opaque generation handle, never the raw pair identifier."""
+    return hashlib.sha256(offer["pair_id"].encode("ascii")).hexdigest()
 
 
 def encode_pairing_phrase(offer):
@@ -764,6 +770,7 @@ class PairingEngine:
                 return {
                     "status": "offer",
                     "pairing_phrase": encode_pairing_phrase(state["offer"]),
+                    "offer_id": offer_public_id(state["offer"]),
                     "peer_label": None,
                 }
             return {"status": "unpaired", "pairing_phrase": None, "peer_label": None}

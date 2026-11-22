@@ -40,6 +40,9 @@ This is the canonical, reusable definition of the checks required before a box i
 | BB-RECIP-09 | TEST+UI | Removing a non-default affects only that recipient. |
 | BB-RECIP-10 | TEST+UI | Removing the default is rejected safely. |
 | BB-RECIP-11 | TEST+UI+API | Naming or renaming a recipient preserves chat identity, default selection, and NFC mappings; names persist after reload. |
+| BB-PEER-01 | TEST+UI+API | Two boxes complete a direct, authenticated offer/join/confirm exchange with exact Tailscale identities; self, third-party, wrong-source, and malformed-phrase attempts fail closed. |
+| BB-PEER-02 | TEST+UI+API | The one-time phrase is visible only after explicit offer creation, copy works, and cancel/expiry clears it without exposing long-term credentials. |
+| BB-PEER-03 | TEST+UI+API | Confirmed unpair clears the current generation and proof; stale jobs and credentials are never used by a later peer. |
 | BB-NFC-01 | UI | Waiting, back, skip, retry, and unavailable states remain coherent. |
 | BB-NFC-02 | TEST+MOCK | Repeated, removed, alternating, stale, and unknown mock tags fail closed. |
 | BB-NFC-03 | PHYSICAL | A real tag pairs, debounces, re-presents, reassigns, unpairs, and persists. |

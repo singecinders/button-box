@@ -1,81 +1,23 @@
-import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import messagebox.dashboard.app as dashboard
-from messagebox.listened_receipts import webhook_signature
+
+
+PAIR_ID = "33" * 16
+ORIGIN_DEVICE = "22" * 16
+LOCAL_DEVICE = "11" * 16
+MESSAGE_ID = "44" * 16
+INBOUND_MESSAGE_ID = "55" * 16
+CONFIGURATION = {
+    "pair_id": PAIR_ID,
+    "peer_label": "Family",
+}
 
 
 class GuidedOutboxDashboardTests(unittest.TestCase):
-    def test_signed_played_receipt_is_correlated_queued_and_idempotent(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            originals = {
-                name: getattr(dashboard, name)
-                for name in (
-                    "EVENTS_FILE",
-                    "LISTENED_DIR",
-                    "CONTACTS_FILE",
-                    "LISTENED_FALLBACK_WAV",
-                    "WACLI_WEBHOOK_SECRET",
-                )
-            }
-            try:
-                dashboard.EVENTS_FILE = str(root / "events.jsonl")
-                dashboard.LISTENED_DIR = str(root / "receipts")
-                dashboard.CONTACTS_FILE = root / "contacts.json"
-                dashboard.LISTENED_FALLBACK_WAV = "/private/prompts/someone.wav"
-                dashboard.WACLI_WEBHOOK_SECRET = "private-secret"
-                dashboard.contacts_store().upsert_listener(
-                    "15550001@s.whatsapp.net",
-                    "Mommy",
-                    listened_clip="/var/lib/messagebox/assets/prompts/mommy.wav",
-                )
-                dashboard.listened_store().track_sent("wa-message", "family@g.us")
-                body = json.dumps(
-                    {
-                        "EventType": "receipt",
-                        "Chat": "family@g.us",
-                        "Sender": "15550001@s.whatsapp.net",
-                        "MessageIDs": ["wa-message"],
-                        "Timestamp": "2026-07-31T12:00:00Z",
-                        "Type": "played",
-                        "IsFromMe": False,
-                    },
-                    separators=(",", ":"),
-                ).encode()
-
-                def post(signature):
-                    handler = dashboard.Handler.__new__(dashboard.Handler)
-                    handler.path = "/api/wacli-receipt"
-                    handler.headers = {
-                        "Content-Length": str(len(body)),
-                        "X-Wacli-Signature": signature,
-                    }
-                    handler.rfile = io.BytesIO(body)
-                    responses = []
-                    handler._send = (
-                        lambda code, payload, ctype="application/json": responses.append(
-                            (code, json.loads(payload))
-                        )
-                    )
-                    handler.do_POST()
-                    return responses[0]
-
-                self.assertEqual(post("sha256=wrong")[0], 401)
-                signature = webhook_signature("private-secret", body)
-                self.assertEqual(post(signature), (202, {"ok": True, "queued": 1}))
-                self.assertEqual(post(signature), (202, {"ok": True, "queued": 0}))
-                self.assertEqual(dashboard.listened_store().pending_count(), 1)
-                events = dashboard.load_events()
-                self.assertEqual(len(events), 1)
-                self.assertEqual(events[0]["listener"], "Mommy")
-            finally:
-                for name, value in originals.items():
-                    setattr(dashboard, name, value)
-
     def test_partial_event_line_does_not_break_dashboard(self):
         with tempfile.TemporaryDirectory() as directory:
             original = dashboard.EVENTS_FILE
@@ -93,34 +35,46 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
             finally:
                 dashboard.EVENTS_FILE = original
 
-    def test_counts_only_delivery_state_and_never_exposes_recipient(self):
+    def test_counts_only_delivery_state_and_never_exposes_routing_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
+            original = dashboard.OUTBOX_DIR
             dashboard.OUTBOX_DIR = directory
-            for name, state, recipient in (
-                ("one", "pending", "private-person@s.whatsapp.net"),
-                ("two", "failed", "private-family@g.us"),
-                ("three", "uncertain", "another-private-person@s.whatsapp.net"),
+            self.addCleanup(setattr, dashboard, "OUTBOX_DIR", original)
+            for name, state in (
+                ("one", "pending"),
+                ("two", "failed"),
+                ("three", "uncertain"),
+                ("four", "approving"),
             ):
                 path = Path(directory) / f"{name}.job"
                 path.mkdir()
                 (path / "job.json").write_text(
-                    json.dumps({"state": state, "recipient": recipient}),
+                    json.dumps(
+                        {
+                            "state": state,
+                            "pair_id": PAIR_ID,
+                            "recipient": LOCAL_DEVICE,
+                        }
+                    ),
                     encoding="utf-8",
                 )
             counts = dashboard.guided_outbox_counts()
-            self.assertEqual(counts, {"pending": 1, "attention": 2})
+            self.assertEqual(counts, {"pending": 1, "attention": 3})
             rendered = json.dumps(counts)
-            self.assertNotIn("whatsapp", rendered)
-            self.assertNotIn("private", rendered)
+            self.assertNotIn(PAIR_ID, rendered)
+            self.assertNotIn(LOCAL_DEVICE, rendered)
 
     def test_behavior_funnel_and_timeline_correlate_without_raw_identifiers(self):
         events = [
             {
                 "type": "received",
+                "protocol": "p2p-v1",
                 "ts": 100,
                 "file": "100-private-message-id.wav",
-                "chat": "private-family@g.us",
-                "sender": "Rachel",
+                "pair_id": PAIR_ID,
+                "origin_device": ORIGIN_DEVICE,
+                "recipient_device": LOCAL_DEVICE,
+                "message_id": INBOUND_MESSAGE_ID,
             },
             {
                 "type": "guided_session_started",
@@ -150,21 +104,23 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
                 "type": "guided_approved",
                 "ts": 145,
                 "session_id": "private-session-one",
-                "message_id": "private-outbox-one",
+                "message_id": MESSAGE_ID,
                 "duration": 4.2,
             },
             {
                 "type": "sent",
                 "ts": 146,
-                "message_id": "private-outbox-one",
-                "whatsapp_id": "private-whatsapp-one",
+                "pair_id": PAIR_ID,
+                "target": ORIGIN_DEVICE,
+                "message_id": MESSAGE_ID,
                 "flow": "reply",
             },
             {
                 "type": "listen_receipt",
                 "ts": 170,
-                "whatsapp_id": "private-whatsapp-one",
-                "listener": "Mommy",
+                "pair_id": PAIR_ID,
+                "message_id": MESSAGE_ID,
+                "listener": "Family",
             },
             {
                 "type": "guided_session_started",
@@ -187,7 +143,7 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
         ]
         result = dashboard.build_guided_observability(
             events,
-            {"private-family@g.us": "Family"},
+            CONFIGURATION,
             now=300,
         )
         behavior = result["behavior"]
@@ -200,7 +156,7 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
         self.assertEqual(behavior["avg_wait_to_play_s"], 30)
 
         reply = result["interactions"][1]
-        self.assertEqual(reply["sender"], "Rachel")
+        self.assertEqual(reply["sender"], "Family")
         self.assertEqual(reply["chat"], "Family")
         self.assertEqual(reply["outcome"], "delivered")
         self.assertEqual(
@@ -216,14 +172,14 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
         )
         self.assertIn("Stop pressed", reply["journey"])
         self.assertIn("Delivered", reply["journey"])
-        self.assertIn("Mommy listened", reply["journey"])
-        self.assertEqual(reply["listeners"], ["Mommy"])
+        self.assertIn("Family listened", reply["journey"])
+        self.assertEqual(reply["listeners"], ["Family"])
         rendered = json.dumps(result)
         for private_value in (
-            "private-family@g.us",
+            PAIR_ID,
+            ORIGIN_DEVICE,
+            MESSAGE_ID,
             "private-session-one",
-            "private-outbox-one",
-            "private-whatsapp-one",
             "100-private-message-id.wav",
         ):
             self.assertNotIn(private_value, rendered)
@@ -232,10 +188,13 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
         events = [
             {
                 "type": "received",
+                "protocol": "p2p-v1",
                 "ts": 300,
                 "file": "old.wav",
-                "chat": "origin@g.us",
-                "sender": "Anael",
+                "pair_id": PAIR_ID,
+                "origin_device": ORIGIN_DEVICE,
+                "recipient_device": LOCAL_DEVICE,
+                "message_id": INBOUND_MESSAGE_ID,
             },
             {
                 "type": "guided_session_started",
@@ -258,25 +217,53 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
         ]
         result = dashboard.build_guided_observability(
             events,
-            {"origin@g.us": "Family"},
+            CONFIGURATION,
             {"waiting-message": "pending"},
             now=360,
         )
         interaction = result["interactions"][0]
-        self.assertEqual(interaction["sender"], "Anael")
+        self.assertEqual(interaction["sender"], "Family")
         self.assertEqual(interaction["source_confidence"], "oldest_first")
         self.assertEqual(interaction["outcome"], "queued")
         self.assertEqual(interaction["outcome_label"], "Approved · waiting")
         self.assertEqual(interaction["stages"][-1], {"label": "Waiting", "state": "current"})
 
+    def test_approving_outbox_is_attention_not_pending(self):
+        events = [
+            {
+                "type": "guided_session_started",
+                "ts": 100,
+                "session_id": "approval-session",
+                "flow": "standalone",
+            },
+            {
+                "type": "guided_approved",
+                "ts": 110,
+                "session_id": "approval-session",
+                "message_id": MESSAGE_ID,
+            },
+        ]
+        result = dashboard.build_guided_observability(
+            events,
+            CONFIGURATION,
+            {MESSAGE_ID: "approving"},
+            now=120,
+        )
+        interaction = result["interactions"][0]
+        self.assertEqual(interaction["outcome"], "needs_attention")
+        self.assertEqual(interaction["stages"][-1]["label"], "Send failed")
+
     def test_playback_only_is_complete_and_excluded_from_reply_rate(self):
         events = [
             {
                 "type": "received",
+                "protocol": "p2p-v1",
                 "ts": 100,
                 "file": "incoming.wav",
-                "chat": "origin@g.us",
-                "sender": "Rachel",
+                "pair_id": PAIR_ID,
+                "origin_device": ORIGIN_DEVICE,
+                "recipient_device": LOCAL_DEVICE,
+                "message_id": INBOUND_MESSAGE_ID,
             },
             {
                 "type": "guided_session_started",
@@ -297,7 +284,7 @@ class GuidedOutboxDashboardTests(unittest.TestCase):
             },
         ]
         result = dashboard.build_guided_observability(
-            events, {"origin@g.us": "Family"}, now=400
+            events, CONFIGURATION, now=400
         )
         self.assertEqual(result["behavior"]["reply_sessions"], 0)
         self.assertIsNone(result["behavior"]["reply_rate"])

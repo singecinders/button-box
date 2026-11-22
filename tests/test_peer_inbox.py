@@ -172,6 +172,18 @@ class PeerInboxTests(unittest.TestCase):
         self.assertEqual(inbox.accept(metadata(audio), audio, configuration()), ack)
         self.assertEqual(len(list(self.queue.glob("*.wav"))), 1)
 
+    def test_legacy_sidecar_without_received_at_recovers_committed_publication(self):
+        inbox = self.inbox(cls=CrashAfterCommit)
+        audio = b"OggS-test-audio"
+        with self.assertRaisesRegex(RuntimeError, "power cut"):
+            inbox.accept(metadata(audio), audio, configuration())
+        staged = next((self.queue / ".incoming").glob("*.wav.json"))
+        document = json.loads(staged.read_text(encoding="utf-8"))
+        del document["received_at"]
+        staged.write_text(json.dumps(document), encoding="utf-8")
+        self.assertEqual(inbox.accept(metadata(audio), audio, configuration())["status"], "accepted")
+        self.assertEqual(len(list(self.queue.glob("*.wav"))), 1)
+
     def test_crash_after_publication_cannot_duplicate_or_lose_ack(self):
         inbox = self.inbox(cls=CrashAfterPublication)
         audio = b"OggS-test-audio"

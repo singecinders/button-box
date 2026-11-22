@@ -405,12 +405,25 @@ class PeerInbox:
             "message_id": metadata["message_id"],
             "reply_to": metadata["reply_to"],
             "created_at": metadata["created_at"],
+            "received_at": self.clock(),
             "media_type": "ogg-opus",
         }
 
     def _expected_sidecar(self, path, metadata):
         actual = _read_json(path)
         expected = self._sidecar(metadata)
+        if "received_at" in actual:
+            received_at = actual["received_at"]
+            if (
+                type(received_at) not in (int, float)
+                or not math.isfinite(received_at)
+                or received_at < 0
+            ):
+                raise InboxUnavailable("queue state unavailable")
+            # received_at is fixed at ingestion, not recomputed on a duplicate retry.
+            expected["received_at"] = received_at
+        else:
+            expected.pop("received_at", None)
         # Playback adds consumer-owned fields such as played_at and duration_s.
         if any(actual.get(field) != value for field, value in expected.items()):
             raise InboxUnavailable("queue state unavailable")
