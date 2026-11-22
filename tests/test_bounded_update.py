@@ -45,10 +45,22 @@ class Systemctl:
                 "active": "active",
                 "enabled": "static",
             }
+            self.states["messagebox-peer.service"] = {
+                "active": "active",
+                "enabled": "static",
+            }
+            self.states["messagebox-peer-firewall.service"] = {
+                "active": "active",
+                "enabled": "static",
+            }
             self.states["comitup.service"]["enabled"] = "disabled"
         else:
             self.states["comitup.service"] = {"active": "active", "enabled": "enabled"}
             self.states["messagebox-onboarding-home.service"] = {
+                "active": "active",
+                "enabled": "static",
+            }
+            self.states["messagebox-peer-pairing.service"] = {
                 "active": "active",
                 "enabled": "static",
             }
@@ -86,15 +98,18 @@ class Systemctl:
         if command[:2] == ["systemctl", "is-active"]:
             if command[2] == "--quiet":
                 unit = command[3]
+                state = self.states.get(unit, {"active": "not-found", "enabled": "not-found"})
                 return subprocess.CompletedProcess(
-                    command, 0 if self.states[unit]["active"] == "active" else 3
+                    command, 0 if state["active"] == "active" else 3
                 )
             unit = command[2]
-            value = self.states[unit]["active"]
+            state = self.states.get(unit, {"active": "not-found", "enabled": "not-found"})
+            value = state["active"]
             return subprocess.CompletedProcess(command, 0 if value == "active" else 3, value + "\n")
         if command[:2] == ["systemctl", "is-enabled"]:
             unit = command[2]
-            value = self.states[unit]["enabled"]
+            state = self.states.get(unit, {"active": "not-found", "enabled": "not-found"})
+            value = state["enabled"]
             return subprocess.CompletedProcess(command, 0 if value == "enabled" else 1, value + "\n")
         if command == ["systemctl", "daemon-reload"]:
             self._reload_generator()
@@ -109,7 +124,7 @@ class Systemctl:
             return subprocess.CompletedProcess(command, 0)
         if command[:2] == ["systemctl", "stop"]:
             for unit in command[2:]:
-                self.states[unit]["active"] = "inactive"
+                self.states.setdefault(unit, {"active": "not-found", "enabled": "not-found"})["active"] = "inactive"
             return subprocess.CompletedProcess(command, 0)
         if command[:3] == [
             "systemctl",
@@ -120,7 +135,7 @@ class Systemctl:
             if self.fail_start_once == unit:
                 self.fail_start_once = None
                 raise subprocess.CalledProcessError(1, command)
-            self.states[unit]["active"] = "active"
+            self.states.setdefault(unit, {"active": "not-found", "enabled": "not-found"})["active"] = "active"
             self.started.append(unit)
             self.ever_activated.append(unit)
             return subprocess.CompletedProcess(command, 0)
@@ -130,7 +145,7 @@ class Systemctl:
                 self.fail_start_once = None
                 raise subprocess.CalledProcessError(1, command)
             for unit in units:
-                self.states[unit]["active"] = "active"
+                self.states.setdefault(unit, {"active": "not-found", "enabled": "not-found"})["active"] = "active"
                 self.ever_activated.append(unit)
                 if unit == "messagebox.target":
                     self.states["messagebox-button.service"]["active"] = "active"
@@ -144,7 +159,7 @@ class Systemctl:
             operation = command[1]
             offset = 3 if command[2] == "--runtime" else 2
             for unit in command[offset:]:
-                self.states[unit]["enabled"] = (
+                self.states.setdefault(unit, {"active": "not-found", "enabled": "not-found"})["enabled"] = (
                     f"enabled{'-runtime' if offset == 3 else ''}"
                     if operation == "enable"
                     else "disabled"
@@ -168,7 +183,7 @@ class Systemctl:
         if command[:2] == ["systemctl", "mask"]:
             offset = 3 if command[2] == "--runtime" else 2
             for unit in command[offset:]:
-                self.states[unit]["enabled"] = (
+                self.states.setdefault(unit, {"active": "not-found", "enabled": "not-found"})["enabled"] = (
                     "masked-runtime" if offset == 3 else "masked"
                 )
             return subprocess.CompletedProcess(command, 0)
@@ -222,15 +237,37 @@ class Fixture:
         self.private_hashes = {path: sha256(path) for path in self.private_files}
 
         canonical_paths = release_manifest.installed_paths(ROOT)
+        migration_inputs = {
+            source: target
+            for source, target in bounded_update.EXPLICIT_TARGETS.items()
+            if source
+            in {
+                "scripts/install/p2p_migrate.py",
+                "scripts/install/peer_firewall.sh",
+                "config/peer.nft",
+            }
+        }
+        canonical_paths.update(migration_inputs)
         entries = []
         for source, installed in sorted(canonical_paths.items()):
-            content = (ROOT / source).read_bytes()
+            repository_source = ROOT / source
+            if repository_source.exists():
+                content = repository_source.read_bytes()
+                source_mode = stat.S_IMODE(repository_source.stat().st_mode)
+            elif source == "scripts/install/peer_firewall.sh":
+                content = b"#!/bin/sh\nexit 0\n"
+                source_mode = 0o755
+            elif source == "config/peer.nft":
+                content = b"# Synthetic peer firewall rules.\n"
+                source_mode = 0o644
+            else:
+                raise AssertionError(f"missing staged source: {source}")
             if source == "messagebox/__init__.py":
                 content = b'"""Synthetic updated package."""\n'
             path = self.source / source
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-            path.chmod(stat.S_IMODE((ROOT / source).stat().st_mode))
+            path.chmod(source_mode)
             entries.append(
                 {
                     "source": source,
@@ -241,6 +278,14 @@ class Fixture:
         manifest_tool = self.source / "scripts/dev/release-manifest.py"
         manifest_tool.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RELEASE_MANIFEST_SCRIPT, manifest_tool)
+        with manifest_tool.open("a", encoding="utf-8") as output:
+            output.write(
+                "\n_original_installed_paths = installed_paths\n"
+                "def installed_paths(root):\n"
+                "    paths = _original_installed_paths(root)\n"
+                f"    paths.update({migration_inputs!r})\n"
+                "    return paths\n"
+            )
         manifest_tool.chmod(0o644)
         self.manifest_data = {
             "version": "0.1.0-test.1",
@@ -266,6 +311,12 @@ class Fixture:
         test_case.assertEqual(self.sample.read_text(), "VALUE = 'old'\n")
         test_case.assertEqual(stat.S_IMODE(self.sample.stat().st_mode), 0o600)
         test_case.assertFalse(self.generator.exists())
+        for target in (
+            bounded_update.P2P_MIGRATION,
+            "/usr/lib/messagebox/peer_firewall.sh",
+            "/etc/nftables.d/messagebox-peer.nft",
+        ):
+            test_case.assertFalse((self.root / target.removeprefix("/")).exists())
         test_case.assertEqual(self.systemctl.states, self.original_units)
         selected, target = self.original_link
         test_case.assertTrue((self.legacy / selected).is_symlink())
@@ -306,6 +357,21 @@ class BoundedUpdateTests(unittest.TestCase):
                     fixture.sample.read_text(), '"""Synthetic updated package."""\n'
                 )
                 self.assertEqual(stat.S_IMODE(fixture.generator.stat().st_mode), 0o755)
+                for target in (
+                    bounded_update.P2P_MIGRATION,
+                    "/usr/lib/messagebox/peer_firewall.sh",
+                ):
+                    installed = fixture.root / target.removeprefix("/")
+                    self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o755)
+                nftables = fixture.root / "etc/nftables.d/messagebox-peer.nft"
+                self.assertEqual(stat.S_IMODE(nftables.stat().st_mode), 0o644)
+                backup_state = json.loads((fixture.backup / "state.json").read_text())
+                self.assertEqual(set(backup_state["units"]), set(bounded_update.UNITS))
+                self.assertTrue(
+                    set(backup_state["units"]).isdisjoint(bounded_update.LEGACY_UNITS)
+                )
+                for target in bounded_update.RETIRED_TARGETS:
+                    self.assertFalse((fixture.root / target.removeprefix("/")).exists())
                 self.assertEqual(
                     json.loads(fixture.metadata.read_text())["commit"], "a" * 40
                 )
@@ -363,6 +429,108 @@ class BoundedUpdateTests(unittest.TestCase):
                 self.assertEqual(
                     set(fixture.systemctl.ever_activated), expected_active
                 )
+
+    def test_peer_migration_runs_after_stop_and_before_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(directory)
+            original_load = bounded_update._load_module
+            observations = []
+
+            def load_and_observe(name, path):
+                module = original_load(name, path)
+                if name == "messagebox_bounded_update_p2p_migration":
+                    original_migrate = module.migrate
+
+                    def migrate_and_observe(**keywords):
+                        observations.append(
+                            (
+                                fixture.sample.read_text(),
+                                any(
+                                    state["active"] == "active"
+                                    for state in fixture.systemctl.states.values()
+                                ),
+                            )
+                        )
+                        return original_migrate(**keywords)
+
+                    module.migrate = migrate_and_observe
+                return module
+
+            with mock.patch.object(
+                bounded_update, "_load_module", side_effect=load_and_observe
+            ):
+                bounded_update.apply(
+                    fixture.source,
+                    fixture.manifest,
+                    fixture.backup,
+                    root=fixture.root,
+                    run=fixture.systemctl,
+                )
+
+            self.assertEqual(observations, [("VALUE = 'old'\n", False)])
+            self.assertTrue(
+                set(fixture.systemctl.ever_activated).isdisjoint(
+                    bounded_update.LEGACY_UNITS
+                )
+            )
+            bounded_update.rollback(
+                fixture.backup,
+                root=fixture.root,
+                run=fixture.systemctl,
+            )
+            for command in fixture.systemctl.commands:
+                self.assertTrue(set(command).isdisjoint(bounded_update.LEGACY_UNITS))
+
+    def test_peer_unit_and_install_allowlists_replace_legacy_payloads(self):
+        self.assertEqual(set(bounded_update.START_ORDER), set(bounded_update.UNITS))
+        self.assertTrue(set(bounded_update.UNITS).isdisjoint(bounded_update.LEGACY_UNITS))
+        self.assertIn("messagebox-peer.service", bounded_update.UNITS)
+        self.assertIn("messagebox-peer-pairing.service", bounded_update.UNITS)
+        self.assertIn("messagebox-peer-firewall.service", bounded_update.UNITS)
+        self.assertLess(
+            bounded_update.START_ORDER.index("messagebox-peer-firewall.service"),
+            bounded_update.START_ORDER.index("messagebox-peer.service"),
+        )
+        self.assertEqual(
+            bounded_update.EXPLICIT_TARGETS["scripts/install/p2p_migrate.py"],
+            "/usr/lib/messagebox/p2p_migrate.py",
+        )
+        self.assertEqual(
+            bounded_update.EXPLICIT_TARGETS["scripts/install/peer_firewall.sh"],
+            "/usr/lib/messagebox/peer_firewall.sh",
+        )
+        self.assertEqual(
+            bounded_update.EXPLICIT_TARGETS["config/peer.nft"],
+            "/etc/nftables.d/messagebox-peer.nft",
+        )
+        self.assertIn("/usr/lib/messagebox/p2p_migrate.py", bounded_update.EXECUTABLE_TARGETS)
+        self.assertIn("/usr/lib/messagebox/peer_firewall.sh", bounded_update.EXECUTABLE_TARGETS)
+
+    def test_required_dependencies_start_when_previously_not_found(self):
+        for dependent, required in (
+            ("messagebox-peer.service", "messagebox-peer-firewall.service"),
+            ("messagebox-onboarding-home.service", "messagebox-peer-pairing.service"),
+        ):
+            with self.subTest(dependent=dependent), tempfile.TemporaryDirectory() as directory:
+                fixture = Fixture(directory)
+                fixture.systemctl.states[dependent]["active"] = "active"
+                del fixture.systemctl.states[required]
+                bounded_update.apply(
+                    fixture.source,
+                    fixture.manifest,
+                    fixture.backup,
+                    root=fixture.root,
+                    run=fixture.systemctl,
+                )
+                self.assertEqual(fixture.systemctl.states[required]["active"], "active")
+                (fixture.root / f"etc/systemd/system/{required}").unlink(missing_ok=True)
+                fixture.systemctl.started.clear()
+                bounded_update.rollback(
+                    fixture.backup,
+                    root=fixture.root,
+                    run=fixture.systemctl,
+                )
+                self.assertNotIn(required, fixture.systemctl.started)
 
     def test_failure_after_install_rolls_back_files_links_and_units(self):
         for mode in ("runtime", "setup"):

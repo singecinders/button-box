@@ -96,6 +96,7 @@ def defaults(environ=None):
             "start": f"{start_hour:02d}:00",
             "end": f"{end_hour:02d}:00",
         },
+        # Retained only to validate and preserve pre-P2P settings documents.
         "nfc_confirmation_beep": _env_flag(environ, "MSGBOX_NFC_DETECTION_BEEP", True),
     }
 

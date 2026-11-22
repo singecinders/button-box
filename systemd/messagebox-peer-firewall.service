@@ -1,0 +1,23 @@
+[Unit]
+Description=Button Box Tailscale-only peer firewall
+After=tailscaled.service network-pre.target
+Wants=tailscaled.service network-pre.target
+Before=messagebox-peer.service
+PartOf=messagebox.target messagebox-onboarding-voice.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/messagebox/peer_firewall.sh
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/nftables.d/messagebox-peer.nft
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=messagebox.target

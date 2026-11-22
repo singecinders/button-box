@@ -32,7 +32,7 @@ from messagebox.runtime_paths import QUEUE_DIR
 
 
 MAX_WAV_BYTES = int(MAX_DURATION_SECONDS * 48000 * 2) + 4096
-MAX_QUEUE_BYTES = 512 * 1024 * 1024
+MAX_QUEUE_BYTES = int(os.environ.get("MSGBOX_PEER_MAX_QUEUE_BYTES", str(512 * 1024 * 1024)))
 EQ_FILTER = os.environ.get(
     "MSGBOX_EQ_FILTER", "highpass=f=150,treble=g=6:f=3000,loudnorm=I=-16:TP=-1.5"
 )

@@ -1,7 +1,7 @@
 [Unit]
 Description=Button Box physical Wi-Fi setup reset check
 After=local-fs.target NetworkManager.service
-Before=comitup.service messagebox.target messagebox-button.service messagebox-sync.service messagebox-poller.service messagebox-dash.service messagebox-nfc.service
+Before=comitup.service messagebox.target messagebox-button.service messagebox-peer.service messagebox-peer-firewall.service messagebox-dash.service
 Conflicts=shutdown.target
 
 [Service]

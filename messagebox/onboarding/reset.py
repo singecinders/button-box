@@ -37,14 +37,12 @@ STATE_PATH = ONBOARDING_STATE_PATH
 RUNTIME_UNITS = (
     "messagebox-onboarding-voice.target",
     "messagebox-onboarding-button.service",
-    "messagebox-onboarding-nfc.service",
     "messagebox-onboarding-complete.service",
     "messagebox.target",
     "messagebox-button.service",
-    "messagebox-sync.service",
-    "messagebox-poller.service",
+    "messagebox-peer.service",
+    "messagebox-peer-firewall.service",
     "messagebox-dash.service",
-    "messagebox-nfc.service",
 )
 SETUP_UNITS = (
     "messagebox-wifi-reset.service",
@@ -58,9 +56,8 @@ ONBOARDING_START_UNITS = (
 ONBOARDING_UNITS = (
     "comitup-web.service",
     "messagebox-onboarding-home.service",
-    "messagebox-onboarding-nfc.service",
     "messagebox-onboarding-complete.service",
-    "messagebox-whatsapp-pairing.service",
+    "messagebox-peer-pairing.service",
     "comitup.service",
 )
 WIFI_TYPES = frozenset({"802-11-wireless", "wifi"})

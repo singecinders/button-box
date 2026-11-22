@@ -134,6 +134,16 @@ class PeerCompletionTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(self.enabled.exists())
 
+    def test_not_found_legacy_units_are_already_retired(self):
+        def run(command, check=False, **kwargs):
+            if command[:2] == ["systemctl", "is-enabled"]:
+                return subprocess.CompletedProcess(command, 1, stdout="not-found\n", stderr="")
+            return subprocess.CompletedProcess(command, 0)
+
+        self.assertIsNone(self.run_completion(run))
+        self.assertFalse(self.enabled.exists())
+        self.assertFalse(self.request.exists())
+
     def test_legacy_stop_failure_fails_closed(self):
         from messagebox.onboarding.completion import _retire_legacy_units
 

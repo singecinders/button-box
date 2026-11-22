@@ -2,7 +2,7 @@
 """Button Box caregiver dashboard and local queue manager.
 
 Stdlib only (http.server) — the Pi Zero doesn't need Flask. Reads the
-events JSONL written by voicepoll/button_send and the queue dir. Held messages
+events JSONL written by peer_service/button_send and the queue dir. Held messages
 go to QUEUE_DIR/.hold and are skipped until reinstated. Deleted messages go to
 QUEUE_DIR/.trash (also reinstatable), so test messages never reach the kids but
 nothing is lost by accident.

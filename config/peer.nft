@@ -1,0 +1,7 @@
+# Button Box peer API: Tailscale only, never the household LAN or public internet.
+flush table inet messagebox_peer
+add chain inet messagebox_peer input '{ type filter hook input priority 0; policy accept; }'
+add rule inet messagebox_peer input iifname "tailscale0" tcp dport 8765 accept
+add rule inet messagebox_peer input iifname "tailscale0" tcp dport 8766 accept
+add rule inet messagebox_peer input tcp dport 8765 drop
+add rule inet messagebox_peer input tcp dport 8766 drop

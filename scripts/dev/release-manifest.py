@@ -36,13 +36,14 @@ def installed_paths(root):
         "sounds/feedback/sent-swoosh.wav": "/opt/messagebox/sounds/feedback/sent-swoosh.wav",
         "scripts/install/audio_config.py": "/usr/lib/messagebox/audio_config.py",
         "scripts/install/messagebox-mode-migrate.py": "/usr/lib/messagebox/messagebox-mode-migrate.py",
+        "scripts/install/p2p_migrate.py": "/usr/lib/messagebox/p2p_migrate.py",
+        "scripts/install/peer_firewall.sh": "/usr/lib/messagebox/peer_firewall.sh",
         "scripts/messageboxctl": "/usr/local/bin/messageboxctl",
-        "scripts/commands/messagebox-contact": "/usr/local/bin/messagebox-contact",
         "scripts/commands/messagebox-comitup-state": "/usr/local/sbin/messagebox-comitup-state",
         "scripts/commands/messagebox-init-wifi-onboarding": "/usr/local/sbin/messagebox-init-wifi-onboarding",
         "scripts/dev/onboard.sh": "/usr/local/bin/messagebox-dev-onboard",
         "scripts/dev/hardware-test.sh": "/opt/messagebox/dev/hardware-test.sh",
-        "config/requirements-nfc.txt": "/opt/messagebox/config/requirements-nfc.txt",
+        "config/peer.nft": "/etc/nftables.d/messagebox-peer.nft",
     })
     return paths
 

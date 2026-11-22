@@ -36,13 +36,6 @@ BUTTON_PIN=${MSGBOX_BUTTON_PIN:-$(config_value "$CONFIG_FILE" MSGBOX_BUTTON_PIN)
 BUTTON_PIN=${BUTTON_PIN:-17}
 LED_PIN=${MSGBOX_LED_PIN:-$(config_value "$CONFIG_FILE" MSGBOX_LED_PIN)}
 LED_PIN=${LED_PIN:-26}
-NFC_RESET_PIN=${MSGBOX_NFC_RESET_PIN:-$(config_value "$CONFIG_FILE" MSGBOX_NFC_RESET_PIN)}
-NFC_RESET_PIN=${NFC_RESET_PIN:-D20}
-NFC_REQUEST_PIN=${MSGBOX_NFC_REQUEST_PIN:-$(config_value "$CONFIG_FILE" MSGBOX_NFC_REQUEST_PIN)}
-NFC_REQUEST_PIN=${NFC_REQUEST_PIN:-D16}
-NFC_VENV=/opt/messagebox/venv-nfc
-WACLI_STORE_DIR=/var/lib/messagebox/wacli
-export WACLI_STORE_DIR
 RECORDING=$(mktemp --suffix=.wav)
 FAILURES=""
 
@@ -103,7 +96,7 @@ confirm() {
 }
 
 printf '\nButton Box guided hardware test\n'
-printf 'No WhatsApp messages will be sent and no NFC card IDs will be shown.\n\n'
+printf 'No messages will be sent and no private identifiers will be shown.\n\n'
 
 printf '1. Network\n'
 if curl -fsSI --max-time 10 https://github.com/ >/dev/null; then
@@ -208,45 +201,23 @@ else
   fail "No complete button press detected on GPIO$BUTTON_PIN"
 fi
 
-printf '\n6. NFC reader and card\n'
-printf 'After pressing Enter, hold one NFC card on the reader for up to 20 seconds.\n'
-continue_prompt
-if [ ! -x "$NFC_VENV/bin/python" ]; then
-  fail "NFC Python environment is missing at $NFC_VENV"
-elif NFC_RESET_PIN="$NFC_RESET_PIN" NFC_REQUEST_PIN="$NFC_REQUEST_PIN" \
-  "$NFC_VENV/bin/python" - <<'PY'
-import os
+printf '\n6. Tailscale and fixed peer\n'
+if env PYTHONPATH=/opt/messagebox python3 - <<'PY'
+from messagebox.onboarding.peer import TailscaleInspector
+from messagebox.peer_config import PeerConfigError, PeerStore
 
-import board
-import busio
-from adafruit_pn532.i2c import PN532_I2C
-from digitalio import DigitalInOut
-
-reset = DigitalInOut(getattr(board, os.environ["NFC_RESET_PIN"]))
-request = DigitalInOut(getattr(board, os.environ["NFC_REQUEST_PIN"]))
-pn532 = PN532_I2C(busio.I2C(board.SCL, board.SDA), reset=reset, req=request)
-pn532.SAM_configuration()
-uid = pn532.read_passive_target(timeout=20)
-raise SystemExit(0 if uid is not None else 1)
+try:
+    configuration = PeerStore().load()
+    if configuration is None:
+        raise SystemExit(1)
+    TailscaleInspector().local_node()
+except (PeerConfigError, OSError, RuntimeError):
+    raise SystemExit(1)
 PY
 then
-  pass "PN532 reader and NFC card"
+  pass "Tailscale enrollment and fixed-peer configuration"
 else
-  fail "PN532 initialized but no card was read"
-fi
-
-printf '\n7. WhatsApp client\n'
-if command -v wacli >/dev/null 2>&1; then
-  wacli --version
-  AUTH_STATUS=$(wacli --read-only --json auth status 2>/dev/null || true)
-  if printf '%s\n' "$AUTH_STATUS" |
-     grep -Eq '"authenticated"[[:space:]]*:[[:space:]]*true'; then
-    pass "wacli is installed and authenticated"
-  else
-    fail "wacli is installed but not authenticated for this service user"
-  fi
-else
-  fail "wacli is not installed"
+  fail "Tailscale enrollment or fixed-peer configuration"
 fi
 
 printf 'Hardware test complete.\n'

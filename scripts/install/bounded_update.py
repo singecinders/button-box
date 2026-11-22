@@ -29,17 +29,43 @@ SELECTOR_PATHS = (
 )
 MODE_GENERATOR = "/usr/local/lib/systemd/system-generators/messagebox-mode-generator"
 MODE_MIGRATION = "/usr/lib/messagebox/messagebox-mode-migrate.py"
+P2P_MIGRATION = "/usr/lib/messagebox/p2p_migrate.py"
 UPDATE_LOCK = "/run/lock/messagebox-bounded-update.lock"
 BACKUP_FORMAT = 1
+
+LEGACY_UNITS = (
+    "messagebox-sync.service",
+    "messagebox-poller.service",
+    "messagebox-nfc.service",
+    "messagebox-onboarding-nfc.service",
+    "messagebox-whatsapp-pairing.service",
+)
+RETIRED_TARGETS = {
+    *(f"/etc/systemd/system/{unit}" for unit in LEGACY_UNITS),
+    *(
+        f"/opt/messagebox/messagebox/{name}"
+        for name in (
+            "voicepoll.py",
+            "listened_receipts.py",
+            "contacts.py",
+            "syncloop.sh",
+            "nfc.py",
+            "nfc_state.py",
+            "onboarding/whatsapp.py",
+            "onboarding/recipients.py",
+            "onboarding/nfc.py",
+        )
+    ),
+}
 
 UNITS = (
     "messagebox.target",
     "messagebox-audio-detect.service",
     "messagebox-button.service",
-    "messagebox-sync.service",
-    "messagebox-poller.service",
+    "messagebox-peer.service",
+    "messagebox-peer-pairing.service",
     "messagebox-dash.service",
-    "messagebox-nfc.service",
+    "messagebox-peer-firewall.service",
     "messagebox-wifi-change.service",
     "messagebox-wifi-change.path",
     "messagebox-mode-reconcile.service",
@@ -47,26 +73,22 @@ UNITS = (
     "comitup.service",
     "comitup-web.service",
     "messagebox-onboarding-home.service",
-    "messagebox-onboarding-nfc.service",
     "messagebox-onboarding-complete.service",
     "messagebox-onboarding-complete.path",
     "messagebox-onboarding-button.service",
     "messagebox-onboarding-voice-gate.service",
     "messagebox-onboarding-voice.path",
     "messagebox-onboarding-voice.target",
-    "messagebox-whatsapp-pairing.service",
     "messagebox-wifi-reset.service",
 )
 START_ORDER = (
     "messagebox-audio-detect.service",
-    "messagebox-sync.service",
-    "messagebox-poller.service",
-    "messagebox-nfc.service",
+    "messagebox-peer-firewall.service",
+    "messagebox-peer.service",
     "messagebox-dash.service",
     "messagebox-button.service",
     "comitup.service",
-    "messagebox-whatsapp-pairing.service",
-    "messagebox-onboarding-nfc.service",
+    "messagebox-peer-pairing.service",
     "comitup-web.service",
     "messagebox-onboarding-home.service",
     "messagebox-onboarding-button.service",
@@ -82,28 +104,34 @@ START_ORDER = (
     "messagebox-mode-reconcile.path",
     "messagebox.target",
 )
+REQUIRED_ACTIVE = {
+    "messagebox-peer.service": frozenset({"messagebox-peer-firewall.service"}),
+    "messagebox-onboarding-home.service": frozenset({"messagebox-peer-pairing.service"}),
+    "comitup-web.service": frozenset({"messagebox-peer-pairing.service"}),
+}
 
 EXPLICIT_TARGETS = {
     "sounds/feedback/sent-swoosh.wav": "/opt/messagebox/sounds/feedback/sent-swoosh.wav",
     "scripts/install/audio_config.py": "/usr/lib/messagebox/audio_config.py",
     "scripts/install/messagebox-mode-migrate.py": MODE_MIGRATION,
+    "scripts/install/p2p_migrate.py": P2P_MIGRATION,
+    "scripts/install/peer_firewall.sh": "/usr/lib/messagebox/peer_firewall.sh",
+    "config/peer.nft": "/etc/nftables.d/messagebox-peer.nft",
     "scripts/messageboxctl": "/usr/local/bin/messageboxctl",
-    "scripts/commands/messagebox-contact": "/usr/local/bin/messagebox-contact",
     "scripts/commands/messagebox-comitup-state": "/usr/local/sbin/messagebox-comitup-state",
     "scripts/commands/messagebox-init-wifi-onboarding": "/usr/local/sbin/messagebox-init-wifi-onboarding",
     "scripts/dev/onboard.sh": "/usr/local/bin/messagebox-dev-onboard",
     "scripts/dev/hardware-test.sh": "/opt/messagebox/dev/hardware-test.sh",
-    "config/requirements-nfc.txt": "/opt/messagebox/config/requirements-nfc.txt",
 }
 EXECUTABLE_TARGETS = {
     MODE_GENERATOR,
+    P2P_MIGRATION,
+    "/usr/lib/messagebox/peer_firewall.sh",
     "/usr/local/bin/messageboxctl",
-    "/usr/local/bin/messagebox-contact",
     "/usr/local/bin/messagebox-dev-onboard",
     "/usr/local/sbin/messagebox-comitup-state",
     "/usr/local/sbin/messagebox-init-wifi-onboarding",
     "/opt/messagebox/dev/hardware-test.sh",
-    "/opt/messagebox/messagebox/syncloop.sh",
 }
 ENABLED_STATES = {"enabled"}
 DISABLED_STATES = {"disabled"}
@@ -456,7 +484,7 @@ def _unit_states(run):
             capture_output=True,
             text=True,
         ).stdout.strip()
-        if active not in {"active", "inactive", "failed"}:
+        if active not in {"active", "inactive", "failed", "not-found"}:
             raise UpdateError("a managed unit has an unsupported active state")
         known_enabled = ENABLED_STATES | DISABLED_STATES | PASSIVE_ENABLED_STATES | {
             "enabled-runtime",
@@ -553,11 +581,28 @@ def _restore_enabled(states, run):
             _run(["systemctl", "mask", "--runtime", unit], run, check=True)
 
 
-def _restore_active(states, run, *, also_active=()):
+def _active_closure(states, also_active, include_required):
+    expected = {
+        unit for unit in UNITS if states[unit]["active"] == "active"
+    } | set(also_active)
+    if not include_required:
+        return expected
+    changed = True
+    while changed:
+        changed = False
+        for dependent, required in REQUIRED_ACTIVE.items():
+            if dependent in expected and not required <= expected:
+                expected.update(required)
+                changed = True
+    return expected
+
+
+def _restore_active(states, run, *, also_active=(), include_required=False):
     if set(START_ORDER) != set(UNITS) or len(START_ORDER) != len(UNITS):
         raise UpdateError("managed unit start order is incomplete")
+    expected = _active_closure(states, also_active, include_required)
     for unit in START_ORDER:
-        if states[unit]["active"] == "active" and unit not in also_active:
+        if unit in expected and unit not in also_active:
             _run(
                 ["systemctl", "--job-mode=ignore-dependencies", "start", unit],
                 run,
@@ -565,10 +610,8 @@ def _restore_active(states, run, *, also_active=()):
             )
 
 
-def _verify_active(states, run, *, also_active=()):
-    expected = {
-        unit for unit in UNITS if states[unit]["active"] == "active"
-    } | set(also_active)
+def _verify_active(states, run, *, also_active=(), include_required=False):
+    expected = _active_closure(states, also_active, include_required)
     current = _unit_states(run)
     actual = {unit for unit in UNITS if current[unit]["active"] == "active"}
     if actual != expected:
@@ -649,7 +692,7 @@ def _validate_backup_state(state, backup_dir, root):
         unit_state = state["units"][unit]
         if not isinstance(unit_state, dict):
             raise UpdateError("backup unit state is invalid")
-        if unit_state.get("active") not in {"active", "failed", "inactive"}:
+        if unit_state.get("active") not in {"active", "failed", "inactive", "not-found"}:
             raise UpdateError("backup active unit state is invalid")
         enabled = unit_state.get("enabled")
         if enabled not in (
@@ -734,10 +777,20 @@ def rollback(backup_dir, *, root=Path("/"), run=subprocess.run):
 
 def _apply_locked(source_root, manifest_path, backup_dir, *, root, run):
     manifest, entries, manifest_hash = load_candidate(source_root, manifest_path, root)
+    p2p_entry = next(
+        (item for item in entries if item["target"] == P2P_MIGRATION), None
+    )
+    if p2p_entry is None:
+        raise UpdateError("release manifest lacks the checked P2P migration input")
+    entries = [entry for entry in entries if entry["target"] not in RETIRED_TARGETS]
     states = _unit_states(run)
     create_backup(backup_dir, root, entries, states)
     try:
         _stop_active(states, run)
+        p2p_migration = _load_module(
+            "messagebox_bounded_update_p2p_migration", p2p_entry["source_path"]
+        )
+        p2p_migration.migrate(root=root, run=run)
         generator_entry = next(item for item in entries if item["target"] == MODE_GENERATOR)
         migration_entry = next(item for item in entries if item["target"] == MODE_MIGRATION)
         for entry in entries:
@@ -777,9 +830,17 @@ def _apply_locked(source_root, manifest_path, backup_dir, *, root, run):
             if stat.S_IMODE(entry["destination"].stat().st_mode) != entry["mode"]:
                 raise UpdateError("installed file mode does not match policy")
         _restore_active(
-            states, run, also_active={"messagebox-mode-reconcile.path"}
+            states,
+            run,
+            also_active={"messagebox-mode-reconcile.path"},
+            include_required=True,
         )
-        _verify_active(states, run, also_active={"messagebox-mode-reconcile.path"})
+        _verify_active(
+            states,
+            run,
+            also_active={"messagebox-mode-reconcile.path"},
+            include_required=True,
+        )
     except BaseException as update_error:
         try:
             _rollback_locked(backup_dir, root=root, run=run)

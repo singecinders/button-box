@@ -3,7 +3,7 @@
 set -eu
 
 TARGET=messagebox.target
-SERVICES="button sync poller dashboard nfc"
+SERVICES="button peer dashboard"
 
 usage() {
   cat <<'EOF'
@@ -18,14 +18,14 @@ Commands:
   enable SERVICE...         Select services; start them if the target is active
   disable SERVICE...        Stop and deselect services
 
-Services: button sync poller dashboard nfc; logs also accepts onboarding
+Services: button peer dashboard; logs also accepts onboarding
 EOF
 }
 
 unit_for() {
   case "$1" in
     dashboard) printf 'messagebox-dash.service\n' ;;
-    button|sync|poller|nfc) printf 'messagebox-%s.service\n' "$1" ;;
+    button|peer) printf 'messagebox-%s.service\n' "$1" ;;
     *) echo "Unknown Button Box service: $1" >&2; exit 2 ;;
   esac
 }
@@ -71,10 +71,9 @@ case "$command" in
     systemctl status --no-pager \
       "$TARGET" \
       messagebox-button.service \
-      messagebox-sync.service \
-      messagebox-poller.service \
-      messagebox-dash.service \
-      messagebox-nfc.service || true
+      messagebox-peer.service \
+      messagebox-peer-firewall.service \
+      messagebox-dash.service || true
     ;;
   services)
     printf '%-10s %-10s %s\n' SERVICE ENABLED ACTIVE
@@ -95,9 +94,8 @@ case "$command" in
           -u comitup.service \
           -u comitup-web.service \
           -u messagebox-onboarding-home.service \
-          -u messagebox-onboarding-nfc.service \
           -u messagebox-onboarding-complete.service \
-          -u messagebox-whatsapp-pairing.service \
+          -u messagebox-peer-pairing.service \
           -u messagebox-wifi-reset.service
       elif ! unit=$(unit_for "$1"); then
         exit 2
@@ -106,16 +104,14 @@ case "$command" in
     else
       exec journalctl -f \
         -u messagebox-button.service \
-        -u messagebox-sync.service \
-        -u messagebox-poller.service \
+        -u messagebox-peer.service \
+        -u messagebox-peer-firewall.service \
         -u messagebox-dash.service \
-        -u messagebox-nfc.service \
         -u comitup.service \
         -u comitup-web.service \
         -u messagebox-onboarding-home.service \
-        -u messagebox-onboarding-nfc.service \
         -u messagebox-onboarding-complete.service \
-        -u messagebox-whatsapp-pairing.service \
+        -u messagebox-peer-pairing.service \
         -u messagebox-wifi-reset.service
     fi
     ;;
@@ -138,10 +134,9 @@ case "$command" in
       exec systemctl stop \
         "$TARGET" \
         messagebox-button.service \
-        messagebox-sync.service \
-        messagebox-poller.service \
-        messagebox-dash.service \
-        messagebox-nfc.service
+        messagebox-peer.service \
+        messagebox-peer-firewall.service \
+        messagebox-dash.service
     fi
     if [ "$command" != "stop" ] && [ ! -r /etc/messagebox/env ]; then
       echo "Create and configure /etc/messagebox/env before starting." >&2
@@ -174,9 +169,6 @@ case "$command" in
       # shellcheck disable=SC2086
       systemctl start $units
     fi
-    case " $* " in
-      *" nfc "*) systemctl try-restart messagebox-button.service ;;
-    esac
     ;;
   disable)
     require_root
@@ -189,9 +181,6 @@ case "$command" in
     fi
     # shellcheck disable=SC2086
     systemctl disable --now $units
-    case " $* " in
-      *" nfc "*) systemctl try-restart messagebox-button.service ;;
-    esac
     ;;
   *)
     echo "Unknown command: $command" >&2

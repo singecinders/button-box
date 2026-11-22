@@ -33,7 +33,7 @@ disable_comitup_unless_selected() {
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
-  sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-whatsapp-pairing.service comitup.service 2>/dev/null || true
+  sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-peer-pairing.service comitup.service 2>/dev/null || true
   disable_comitup_unless_selected
   [ -z "$TMP_DIR" ] || sudo rm -rf -- "$TMP_DIR"
   exit "$status"
@@ -117,7 +117,7 @@ sudo install -d -o root -g root -m 0755 /etc/systemd/system/comitup.service.d
 sudo install -o root -g root -m 0644 "$DROPIN_SOURCE" \
   /etc/systemd/system/comitup.service.d/messagebox.conf
 sudo systemctl daemon-reload
-sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-whatsapp-pairing.service comitup.service 2>/dev/null || true
+sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-peer-pairing.service comitup.service 2>/dev/null || true
 disable_comitup_unless_selected
 
 divert_owner=$(sudo dpkg-divert --listpackage "$DBUS_POLICY" 2>/dev/null || true)
@@ -148,7 +148,7 @@ if [ "$(dpkg-query -W -f='${Version}' comitup 2>/dev/null || true)" != "$COMITUP
 fi
 sudo busctl call org.freedesktop.DBus /org/freedesktop/DBus \
   org.freedesktop.DBus ReloadConfig
-sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-whatsapp-pairing.service comitup.service 2>/dev/null || true
+sudo systemctl stop comitup-web.service messagebox-onboarding-home.service messagebox-peer-pairing.service comitup.service 2>/dev/null || true
 disable_comitup_unless_selected
 
 [ "$(dpkg-query -W -f='${Version}' comitup)" = "$COMITUP_VERSION" ] || die "Unexpected Comitup version."

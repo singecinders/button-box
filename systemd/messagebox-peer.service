@@ -1,7 +1,8 @@
 [Unit]
 Description=Button Box authenticated fixed-peer receiver
-After=tailscaled.service network-online.target
+After=tailscaled.service network-online.target messagebox-peer-firewall.service
 Wants=tailscaled.service network-online.target
+Requires=messagebox-peer-firewall.service
 PartOf=messagebox.target messagebox-onboarding-voice.target
 
 [Service]

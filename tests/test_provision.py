@@ -110,14 +110,31 @@ esac
         self.assertIn("scripts/dev/hardware-test.sh", staged_paths)
         self.assertNotIn("scripts/dev/", staged_paths)
         self.assertIn("messagebox/onboarding/initialize.py", staged_paths)
-        self.assertIn("messagebox/onboarding/nfc.py", staged_paths)
+        self.assertIn("messagebox/onboarding/peer.py", staged_paths)
+        self.assertIn("messagebox/onboarding/peer_setup.py", staged_paths)
         self.assertIn("messagebox/onboarding/completion.py", staged_paths)
         self.assertIn("messagebox/settings.py", staged_paths)
         self.assertIn("messagebox/identity.py", staged_paths)
         self.assertNotIn("scripts/dev/dashboard-preview.py", staged_paths)
         self.assertIn("messagebox/wifi_change.py", staged_paths)
         self.assertNotIn("messagebox/dashboard/static/app.js", staged_paths)
-        self.assertIn("messagebox/syncloop.sh", staged_paths)
+        self.assertIn("messagebox/peer_service.py", staged_paths)
+        self.assertIn("messagebox/peer_client.py", staged_paths)
+        self.assertIn("config/peer.nft", staged_paths)
+        self.assertIn("scripts/install/", staged_paths)
+        for legacy in (
+            "messagebox/contacts.py",
+            "messagebox/listened_receipts.py",
+            "messagebox/voicepoll.py",
+            "messagebox/syncloop.sh",
+            "messagebox/onboarding/whatsapp.py",
+            "messagebox/onboarding/nfc.py",
+            "scripts/install/wacli.sh",
+            "scripts/install/nfc.sh",
+            "config/requirements-nfc.txt",
+            "scripts/commands/messagebox-contact",
+        ):
+            self.assertNotIn(legacy, staged_paths)
 
         prompt_args = rsync_calls[1][1:]
         self.assertEqual(prompt_args[0], "-az")

@@ -18,13 +18,14 @@ ONBOARDING_CONFIG_DIR=/etc/messagebox-onboarding
 ONBOARDING_DATA_DIR=/var/lib/messagebox-onboarding
 SETTINGS_DIR=/var/lib/messagebox-settings
 SSH_TARGET=${MESSAGEBOX_SSH_TARGET:-}
-PACKAGE_PYTHON="__init__.py button_send.py contacts.py guided_reply.py identity.py listened_receipts.py played_history.py
-make_ringtones.py nfc.py nfc_state.py runtime_paths.py settings.py tailnet.py voicepoll.py wifi_change.py"
+PACKAGE_PYTHON="__init__.py button_send.py guided_reply.py identity.py played_history.py
+make_ringtones.py runtime_paths.py settings.py tailnet.py wifi_change.py
+peer_client.py peer_config.py peer_inbox.py peer_protocol.py peer_receipts.py peer_sender.py peer_service.py"
 DASHBOARD_PYTHON="dashboard/__init__.py dashboard/app.py"
 ONBOARDING_PYTHON="onboarding/__init__.py onboarding/app.py onboarding/activity.py
 onboarding/comitup_adapter.py onboarding/connectivity.py onboarding/initialize.py
-onboarding/completion.py onboarding/mode.py onboarding/nfc.py onboarding/paths.py onboarding/recipients.py onboarding/reset.py onboarding/state.py
-onboarding/voice_gate.py onboarding/whatsapp.py"
+onboarding/completion.py onboarding/mode.py onboarding/paths.py onboarding/peer.py onboarding/peer_setup.py onboarding/reset.py onboarding/state.py
+onboarding/voice_gate.py"
 STATIC_ASSETS="onboarding/static/app.js onboarding/static/clipboard.js onboarding/static/index.html onboarding/static/styles.css"
 GUIDED_PROMPT_DIR=$REPO_DIR/sounds/guided-reply
 
@@ -49,44 +50,41 @@ for name in $PACKAGE_PYTHON $DASHBOARD_PYTHON $ONBOARDING_PYTHON $STATIC_ASSETS;
 done
 for path in \
   config/env.example \
-  config/requirements-nfc.txt \
+  config/peer.nft \
   config/onboarding/comitup.conf.template \
   config/onboarding/comitup-dbus.conf \
   config/onboarding/firewall.nft \
   scripts/install/comitup.sh \
   scripts/install/audio_config.py \
   scripts/install/messagebox-mode-migrate.py \
-  scripts/install/nfc.sh \
-  scripts/install/wacli.sh \
+  scripts/install/p2p_migrate.py \
+  scripts/install/peer_firewall.sh \
+  scripts/install/tailscale.sh \
   scripts/commands/messagebox-comitup-state \
-  scripts/commands/messagebox-contact \
   scripts/commands/messagebox-init-wifi-onboarding \
   scripts/dev/onboard.sh \
   scripts/dev/hardware-test.sh \
   scripts/messageboxctl \
-  messagebox/syncloop.sh \
   systemd/messagebox-button.service \
+  systemd/messagebox-peer.service \
+  systemd/messagebox-peer-firewall.service \
   systemd/messagebox-audio-detect.service \
-  systemd/messagebox-sync.service \
-  systemd/messagebox-poller.service \
   systemd/messagebox-dash.service \
   systemd/messagebox-wifi-change.service \
   systemd/messagebox-wifi-change.path \
-  systemd/messagebox-nfc.service \
   systemd/messagebox-mode-generator \
   systemd/messagebox-mode-reconcile.service \
   systemd/messagebox-mode-reconcile.path \
   systemd/onboarding/comitup.service.d/messagebox.conf \
   systemd/onboarding/comitup-web.service.d/messagebox.conf \
   systemd/onboarding/messagebox-onboarding-home.service \
-  systemd/onboarding/messagebox-onboarding-nfc.service \
   systemd/onboarding/messagebox-onboarding-complete.service \
   systemd/onboarding/messagebox-onboarding-complete.path \
   systemd/onboarding/messagebox-onboarding-button.service \
   systemd/onboarding/messagebox-onboarding-voice-gate.service \
   systemd/onboarding/messagebox-onboarding-voice.path \
   systemd/onboarding/messagebox-onboarding-voice.target \
-  systemd/onboarding/messagebox-whatsapp-pairing.service \
+  systemd/onboarding/messagebox-peer-pairing.service \
   systemd/onboarding/messagebox-wifi-reset.service \
   systemd/messagebox.target \
   systemd/messagebox.tmpfiles.conf; do
@@ -132,7 +130,6 @@ if invalid:
 PY
 
 for destination in \
-  /usr/local/bin/messagebox-contact \
   /usr/local/bin/messagebox-dev-onboard \
   /usr/local/bin/messageboxctl \
   /usr/local/sbin/messagebox-comitup-state \
@@ -173,22 +170,25 @@ if systemctl is-active --quiet messagebox-mode-reconcile.path 2>/dev/null; then
 fi
 sudo systemctl stop messagebox-mode-reconcile.path messagebox-mode-reconcile.service 2>/dev/null || true
 for unit in \
-  messagebox.target \
-  messagebox-button.service \
   messagebox-sync.service \
   messagebox-poller.service \
-  messagebox-dash.service \
   messagebox-nfc.service \
+  messagebox-onboarding-nfc.service \
+  messagebox-whatsapp-pairing.service \
+  messagebox.target \
+  messagebox-button.service \
+  messagebox-peer.service \
+  messagebox-peer-firewall.service \
+  messagebox-dash.service \
   messagebox-wifi-reset.service \
   comitup.service \
   comitup-web.service \
   messagebox-onboarding-home.service \
-  messagebox-onboarding-nfc.service \
   messagebox-onboarding-complete.service \
   messagebox-onboarding-button.service \
   messagebox-onboarding-voice-gate.service \
   messagebox-onboarding-voice.target \
-  messagebox-whatsapp-pairing.service; do
+  messagebox-peer-pairing.service; do
   if systemctl is-active --quiet "$unit" 2>/dev/null; then
     echo "Stop Button Box before updating: sudo messageboxctl stop" >&2
     exit 1
@@ -241,6 +241,10 @@ else
     "$ONBOARDING_USER"
 fi
 
+# Retire legacy units and quarantine their route-bearing state before any
+# package deletion or installer hook can replace the running implementation.
+sudo /usr/bin/python3 "$REPO_DIR/scripts/install/p2p_migrate.py" --root /
+
 echo "Installing Button Box in $APP_DIR as $SERVICE_USER"
 
 sudo apt-get update
@@ -269,7 +273,6 @@ sudo install -d -o root -g root -m 0755 \
   "$APP_DIR/ringtones" \
   "$APP_DIR/sounds/guided-reply" \
   "$APP_DIR/sounds/listen-receipts" \
-  "$APP_DIR/sounds/nfc" \
   "$APP_DIR/sounds/feedback"
 sudo install -d -o root -g "$SERVICE_GROUP" -m 0750 "$CONFIG_DIR"
 sudo install -d -o root -g "$ONBOARDING_GROUP" -m 0750 "$ONBOARDING_CONFIG_DIR"
@@ -280,8 +283,7 @@ sudo install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0700 \
   "$DATA_DIR/assets" \
   "$DATA_DIR/outbox" \
   "$DATA_DIR/queue" \
-  "$DATA_DIR/state" \
-  "$DATA_DIR/wacli"
+  "$DATA_DIR/state"
 
 for name in $PACKAGE_PYTHON $DASHBOARD_PYTHON $ONBOARDING_PYTHON; do
   sudo install -o root -g root -m 0644 \
@@ -291,8 +293,6 @@ for name in $STATIC_ASSETS; do
   sudo install -o root -g root -m 0644 \
     "$REPO_DIR/messagebox/$name" "$PACKAGE_DIR/$name"
 done
-sudo install -o root -g root -m 0755 \
-  "$REPO_DIR/messagebox/syncloop.sh" "$PACKAGE_DIR/syncloop.sh"
 sudo install -o root -g root -m 0755 \
   "$REPO_DIR/scripts/dev/hardware-test.sh" "$APP_DIR/dev/hardware-test.sh"
 sudo rm -rf \
@@ -306,19 +306,14 @@ sudo rm -f \
   "$APP_DIR/guided_reply.py" \
   "$APP_DIR/listened_receipts.py" \
   "$APP_DIR/make_ringtones.py" \
-  "$APP_DIR/nfc.py" \
-  "$APP_DIR/nfc_state.py" \
   "$APP_DIR/runtime_paths.py" \
-  "$APP_DIR/syncloop.sh" \
   "$APP_DIR/test.sh" \
   "$APP_DIR/voicepoll.py" \
   /usr/local/sbin/messagebox-arm-wifi \
   /usr/local/sbin/messagebox-configure-wifi
 sudo rm -f "$ONBOARDING_DATA_DIR/session.key"
 
-sudo install -o root -g root -m 0644 \
-  "$REPO_DIR/config/requirements-nfc.txt" "$APP_DIR/config/requirements-nfc.txt"
-for directory in guided-reply listen-receipts nfc feedback; do
+for directory in guided-reply listen-receipts feedback; do
   for source in "$REPO_DIR/sounds/$directory"/*; do
     if [ -f "$source" ]; then
       sudo install -o root -g root -m 0644 "$source" "$APP_DIR/sounds/$directory/$(basename "$source")"
@@ -358,7 +353,7 @@ fi
 
 (cd "$APP_DIR" && sudo /usr/bin/python3 -m messagebox.make_ringtones)
 sudo chmod 0644 "$APP_DIR"/ringtones/*.wav
-"$SCRIPT_DIR/install/wacli.sh"
+"$SCRIPT_DIR/install/tailscale.sh"
 
 # Stage the selector inputs before Comitup installation. The package installer
 # preserves the selected legacy link while onboarding is armed; migration then
@@ -390,7 +385,7 @@ MODE_GENERATOR_STAGE=
 sudo install -d -o root -g root -m 0755 /usr/lib/messagebox
 sudo install -o root -g root -m 0644 \
   "$REPO_DIR/scripts/install/audio_config.py" /usr/lib/messagebox/audio_config.py
-for name in messagebox-button messagebox-sync messagebox-poller messagebox-dash messagebox-audio-detect; do
+for name in messagebox-button messagebox-peer messagebox-peer-firewall messagebox-dash messagebox-audio-detect; do
   sudo install -o root -g root -m 0644 \
     "$REPO_DIR/systemd/$name.service" "/etc/systemd/system/$name.service"
 done
@@ -405,12 +400,8 @@ sudo install -o root -g root -m 0644 \
 sudo install -o root -g root -m 0755 \
   "$REPO_DIR/scripts/messageboxctl" /usr/local/bin/messageboxctl
 sudo install -o root -g root -m 0755 \
-  "$REPO_DIR/scripts/commands/messagebox-contact" \
-  /usr/local/bin/messagebox-contact
-sudo install -o root -g root -m 0755 \
   "$REPO_DIR/scripts/commands/messagebox-comitup-state" \
   /usr/local/sbin/messagebox-comitup-state
-MSGBOX_SKIP_APT=1 "$SCRIPT_DIR/install/nfc.sh"
 sudo install -o root -g root -m 0755 \
   "$REPO_DIR/scripts/dev/onboard.sh" /usr/local/bin/messagebox-dev-onboard
 
@@ -430,8 +421,8 @@ sudo install -o root -g root -m 0644 \
   "$REPO_DIR/systemd/onboarding/comitup-web.service.d/messagebox.conf" \
   /etc/systemd/system/comitup-web.service.d/messagebox.conf
 for name in messagebox-onboarding-home messagebox-onboarding-button \
-  messagebox-onboarding-voice-gate messagebox-onboarding-nfc \
-  messagebox-onboarding-complete messagebox-whatsapp-pairing messagebox-wifi-reset; do
+  messagebox-onboarding-voice-gate \
+  messagebox-onboarding-complete messagebox-peer-pairing messagebox-wifi-reset; do
   sudo install -o root -g root -m 0644 \
     "$REPO_DIR/systemd/onboarding/$name.service" "/etc/systemd/system/$name.service"
 done
@@ -440,6 +431,13 @@ for name in messagebox-onboarding-voice.path messagebox-onboarding-voice.target 
   sudo install -o root -g root -m 0644 \
     "$REPO_DIR/systemd/onboarding/$name" "/etc/systemd/system/$name"
 done
+sudo install -d -o root -g root -m 0755 /etc/nftables.d
+sudo install -o root -g root -m 0644 \
+  "$REPO_DIR/config/peer.nft" /etc/nftables.d/messagebox-peer.nft
+sudo install -o root -g root -m 0755 \
+  "$REPO_DIR/scripts/install/p2p_migrate.py" /usr/lib/messagebox/p2p_migrate.py
+sudo install -o root -g root -m 0755 \
+  "$REPO_DIR/scripts/install/peer_firewall.sh" /usr/lib/messagebox/peer_firewall.sh
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/messagebox.conf
 sudo systemctl daemon-reload
 sudo systemctl start messagebox-mode-reconcile.path
@@ -451,22 +449,20 @@ sudo systemd-analyze verify \
   /etc/systemd/system/messagebox-mode-reconcile.service \
   /etc/systemd/system/messagebox-mode-reconcile.path \
   /etc/systemd/system/messagebox-button.service \
-  /etc/systemd/system/messagebox-sync.service \
-  /etc/systemd/system/messagebox-poller.service \
+  /etc/systemd/system/messagebox-peer.service \
+  /etc/systemd/system/messagebox-peer-firewall.service \
   /etc/systemd/system/messagebox-dash.service \
   /etc/systemd/system/messagebox-wifi-change.service \
   /etc/systemd/system/messagebox-wifi-change.path \
-  /etc/systemd/system/messagebox-nfc.service \
   /usr/lib/systemd/system/comitup-web.service \
   /etc/systemd/system/messagebox-onboarding-home.service \
-  /etc/systemd/system/messagebox-onboarding-nfc.service \
   /etc/systemd/system/messagebox-onboarding-complete.service \
   /etc/systemd/system/messagebox-onboarding-complete.path \
   /etc/systemd/system/messagebox-onboarding-button.service \
   /etc/systemd/system/messagebox-onboarding-voice-gate.service \
   /etc/systemd/system/messagebox-onboarding-voice.path \
   /etc/systemd/system/messagebox-onboarding-voice.target \
-  /etc/systemd/system/messagebox-whatsapp-pairing.service \
+  /etc/systemd/system/messagebox-peer-pairing.service \
   /etc/systemd/system/messagebox-wifi-reset.service
 
 PYTHONPYCACHEPREFIX=$(mktemp -d)

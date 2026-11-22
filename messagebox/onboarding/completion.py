@@ -38,8 +38,19 @@ LEGACY_UNITS = (
     "messagebox-sync.service",
     "messagebox-poller.service",
     "messagebox-nfc.service",
+    "messagebox-onboarding-nfc.service",
     "messagebox-whatsapp-pairing.service",
 )
+
+
+def _unit_is_missing(result):
+    if (result.stdout or "").strip().casefold() == "not-found":
+        return True
+    error = (result.stderr or "").casefold()
+    return "unit" in error and any(
+        message in error
+        for message in ("not found", "could not be found", "does not exist", "no such file")
+    )
 
 
 def _retire_legacy_units(run):
@@ -54,8 +65,7 @@ def _retire_legacy_units(run):
             run(["systemctl", "disable", "--now", unit], check=True)
             continue
         status = (enabled.stdout or "").strip()
-        error = (enabled.stderr or "").casefold()
-        if "does not exist" in error or "not found" in error:
+        if _unit_is_missing(enabled):
             continue
         if status in {"disabled", "static", "indirect", "generated", "transient"}:
             run(["systemctl", "stop", unit], check=True)

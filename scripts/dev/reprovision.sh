@@ -3,10 +3,10 @@
 # Supports routed Ethernet and macOS Internet Sharing.
 #
 # This helper is intentionally narrower than a clean-card installation. It
-# preserves Raspberry Pi OS, packages, users, NetworkManager profiles, contacts,
-# the incoming queue, and the installed Comitup package. It deletes generated
-# Wi-Fi onboarding credentials/state, WhatsApp authentication state, and pending
-# outbound recordings, then calls the canonical provision.sh. Use a freshly
+# preserves Raspberry Pi OS, packages, users, NetworkManager profiles, the
+# incoming queue, and the installed Comitup package. It deletes generated Wi-Fi
+# onboarding credentials/state, fixed-peer pairing state, and pending outbound
+# recordings, then calls the canonical provision.sh. Use a freshly
 # imaged card to validate the true first-install path.
 set -eu
 
@@ -63,11 +63,10 @@ BUTTON BOX TEST REPROVISION
 Target:   $TARGET
 Hostname: $BOX_HOSTNAME
 
-This deletes the generated Wi-Fi onboarding credentials and state, WhatsApp
-pairing state, the Button Box WhatsApp store, and pending outbound recordings.
-It preserves the operating system, packages, service users, current network
-profile, contacts, incoming queue, and hardware configuration. It is not a
-clean-card test.
+This deletes the generated Wi-Fi onboarding credentials and state, fixed-peer
+pairing state, and pending outbound recordings. It preserves the operating
+system, packages, service users, current network profile, incoming queue, and
+hardware configuration. It is not a clean-card test.
 
 Continue? [y/N]
 EOF
@@ -190,10 +189,9 @@ try:
     units = (
         "messagebox.target",
         "messagebox-button.service",
-        "messagebox-sync.service",
-        "messagebox-poller.service",
+        "messagebox-peer.service",
+        "messagebox-peer-firewall.service",
         "messagebox-dash.service",
-        "messagebox-nfc.service",
         "messagebox-wifi-reset.service",
         "messagebox-wifi-change.path",
         "messagebox-wifi-change.service",
@@ -202,10 +200,9 @@ try:
         "messagebox-onboarding-voice-gate.service",
         "messagebox-onboarding-voice.path",
         "messagebox-onboarding-voice.target",
-        "messagebox-onboarding-nfc.service",
         "messagebox-onboarding-complete.service",
         "messagebox-onboarding-complete.path",
-        "messagebox-whatsapp-pairing.service",
+        "messagebox-peer-pairing.service",
         "comitup-web.service",
         "comitup.service",
     )
@@ -242,10 +239,12 @@ try:
     for path in (
         "/var/lib/messagebox-onboarding",
         "/var/lib/messagebox/outbox",
-        "/var/lib/messagebox/whatsapp-pairing",
-        "/var/lib/messagebox/wacli",
-        "/run/messagebox-whatsapp-pairing",
-        "/run/messagebox-onboarding-nfc",
+        "/var/lib/messagebox/state/peer.json",
+        "/var/lib/messagebox/state/peer-onboarding.json",
+        "/var/lib/messagebox/state/peer-receipt-outbox",
+        "/var/lib/messagebox/state/peer-listened-receipts",
+        "/var/lib/messagebox/peer-pairing",
+        "/run/messagebox-peer-pairing",
     ):
         try:
             metadata = os.lstat(path)

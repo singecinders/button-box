@@ -17,7 +17,7 @@ UPDATER_SPEC = importlib.util.spec_from_file_location(
 bounded_update = importlib.util.module_from_spec(UPDATER_SPEC)
 UPDATER_SPEC.loader.exec_module(bounded_update)
 
-EXPECTED_INSTALLED_FILES = 88
+EXPECTED_INSTALLED_FILES = 76
 
 
 class ReleaseManifestTests(unittest.TestCase):

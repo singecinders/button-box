@@ -151,9 +151,8 @@ class AudioConfigTests(unittest.TestCase):
 
     def test_audio_services_require_detector_and_load_override_last(self):
         for name in (
-            "messagebox-button.service", "messagebox-nfc.service", "messagebox-dash.service",
+            "messagebox-button.service", "messagebox-dash.service",
             "onboarding/messagebox-onboarding-home.service",
-            "onboarding/messagebox-onboarding-nfc.service",
             "onboarding/messagebox-onboarding-button.service",
         ):
             with self.subTest(service=name):

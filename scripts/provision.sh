@@ -67,11 +67,10 @@ cd "$REPO_DIR"
 REPO_DIR=.
 rsync -azR \
   "$REPO_DIR/./config/env.example" \
+  "$REPO_DIR/./config/peer.nft" \
   "$REPO_DIR/./config/onboarding/" \
-  "$REPO_DIR/./config/requirements-nfc.txt" \
   "$REPO_DIR/./scripts/install/" \
   "$REPO_DIR/./scripts/commands/messagebox-comitup-state" \
-  "$REPO_DIR/./scripts/commands/messagebox-contact" \
   "$REPO_DIR/./scripts/commands/messagebox-init-wifi-onboarding" \
   "$REPO_DIR/./scripts/dev/onboard.sh" \
   "$REPO_DIR/./scripts/dev/hardware-test.sh" \
@@ -80,20 +79,21 @@ rsync -azR \
   "$REPO_DIR/./sounds/" \
   "$REPO_DIR/./messagebox/__init__.py" \
   "$REPO_DIR/./messagebox/button_send.py" \
-  "$REPO_DIR/./messagebox/contacts.py" \
   "$REPO_DIR/./messagebox/guided_reply.py" \
   "$REPO_DIR/./messagebox/identity.py" \
-  "$REPO_DIR/./messagebox/listened_receipts.py" \
   "$REPO_DIR/./messagebox/played_history.py" \
   "$REPO_DIR/./messagebox/make_ringtones.py" \
-  "$REPO_DIR/./messagebox/nfc.py" \
-  "$REPO_DIR/./messagebox/nfc_state.py" \
   "$REPO_DIR/./messagebox/runtime_paths.py" \
   "$REPO_DIR/./messagebox/settings.py" \
   "$REPO_DIR/./messagebox/tailnet.py" \
-  "$REPO_DIR/./messagebox/syncloop.sh" \
-  "$REPO_DIR/./messagebox/voicepoll.py" \
   "$REPO_DIR/./messagebox/wifi_change.py" \
+  "$REPO_DIR/./messagebox/peer_client.py" \
+  "$REPO_DIR/./messagebox/peer_config.py" \
+  "$REPO_DIR/./messagebox/peer_inbox.py" \
+  "$REPO_DIR/./messagebox/peer_protocol.py" \
+  "$REPO_DIR/./messagebox/peer_receipts.py" \
+  "$REPO_DIR/./messagebox/peer_sender.py" \
+  "$REPO_DIR/./messagebox/peer_service.py" \
   "$REPO_DIR/./messagebox/dashboard/__init__.py" \
   "$REPO_DIR/./messagebox/dashboard/app.py" \
   "$REPO_DIR/./messagebox/onboarding/__init__.py" \
@@ -104,13 +104,12 @@ rsync -azR \
   "$REPO_DIR/./messagebox/onboarding/completion.py" \
   "$REPO_DIR/./messagebox/onboarding/initialize.py" \
   "$REPO_DIR/./messagebox/onboarding/mode.py" \
-  "$REPO_DIR/./messagebox/onboarding/nfc.py" \
   "$REPO_DIR/./messagebox/onboarding/paths.py" \
-  "$REPO_DIR/./messagebox/onboarding/recipients.py" \
+  "$REPO_DIR/./messagebox/onboarding/peer.py" \
+  "$REPO_DIR/./messagebox/onboarding/peer_setup.py" \
   "$REPO_DIR/./messagebox/onboarding/reset.py" \
   "$REPO_DIR/./messagebox/onboarding/state.py" \
   "$REPO_DIR/./messagebox/onboarding/voice_gate.py" \
-  "$REPO_DIR/./messagebox/onboarding/whatsapp.py" \
   "$REPO_DIR/./messagebox/onboarding/static/app.js" \
   "$REPO_DIR/./messagebox/onboarding/static/clipboard.js" \
   "$REPO_DIR/./messagebox/onboarding/static/index.html" \

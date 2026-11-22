@@ -145,4 +145,12 @@ Tailscale carries the connection; ordinary OpenSSH keys still control shell
 access. Keep the LAN connection available until that independent test passes.
 For a trusted shipped box, review and deliberately disable this device's key
 expiry in the Tailscale admin console so unattended access does not expire.
+
+FIXED-PEER MESSAGING
+If this box will send voice messages, create a device-specific ACL that allows
+only the other intended Button Box to reach this box on TCP ports 8765
+(messaging) and 8766 (short-lived pairing offers). Do not grant those ports to
+this support computer or any other tailnet member. You may remove 8766 after
+pairing. Run the same enrollment and ACL review on the second box before browser
+pairing.
 EOF

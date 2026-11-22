@@ -1,4 +1,4 @@
-"""Fixed filesystem paths owned by Wi-Fi and WhatsApp onboarding."""
+"""Fixed filesystem paths owned by Wi-Fi and fixed-peer onboarding."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,13 +25,6 @@ MODE_RECONCILE_PENDING_PATH = Path("/run/messagebox-mode-reconcile.pending")
 
 PEER_SOCKET_PATH = Path("/run/messagebox-peer-pairing/worker.sock")
 PEER_PAIRING_ROOT = Path("/var/lib/messagebox/peer-pairing")
-WHATSAPP_SOCKET_PATH = Path("/run/messagebox-whatsapp-pairing/worker.sock")
-NFC_ONBOARDING_SOCKET_PATH = Path("/run/messagebox-onboarding-nfc/worker.sock")
-WHATSAPP_PAIRING_ROOT = Path("/var/lib/messagebox/whatsapp-pairing")
-WHATSAPP_LIVE_STORE = Path("/var/lib/messagebox/wacli")
-WHATSAPP_CANDIDATES_PATH = WHATSAPP_LIVE_STORE / "onboarding-candidates.json"
-MESSAGEBOX_HOME = Path("/var/lib/messagebox")
-WACLI_PATH = Path("/usr/local/bin/wacli")
 
 
 @dataclass(frozen=True)
