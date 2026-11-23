@@ -1,141 +1,222 @@
 # Installation
 
-Validate installation changes on a spare Raspberry Pi 4 and microSD card.
-Production/customer updates need a recovery plan. A disposable development box
-may explicitly waive rollback backups; never include its private state in a
-release artifact.
+A working installation is **two identified Raspberry Pis paired only with each
+other**. Validate installation changes on spare Raspberry Pi 4 hardware and
+microSD cards before touching deployed boxes. Production updates need a recovery
+plan; never put private device state in a release artifact.
 
-## Manufacturer preparation
+## 1. Prepare both boxes
 
-Assign the verified physical inventory ID using [dashboard support identity](dashboard-identity.md).
-It is optional for operation; unassigned boxes show **Not assigned** in the support footer.
+Assign each verified physical inventory ID using
+[Dashboard support identity](dashboard-identity.md). This is optional for
+operation; unassigned boxes show **Not assigned**. Keep hostnames, labels and
+inventory records distinct and do not clone an assigned identity.
+
+For each box:
 
 1. In Raspberry Pi Imager, install Raspberry Pi OS Lite 64-bit based on Debian
-   13. Enable SSH and create a non-root sudo-capable administrator. Set the
-   hostname to the box's zero-padded number, such as `button-box-001`, and use
-   the same number on the physical label and in inventory.
-2. Review the included licensed guided-reply prompt set described in
-   [`sounds/README.md`](../sounds/README.md). These recordings are required for
-   the two-way voice proof.
-3. From a repository clone on another computer, provision over SSH:
+   13. Enable SSH and create a non-root sudo-capable administrator. Set a unique
+   hostname such as `button-box-001`, matching the physical label and inventory.
+2. Connect the microphone and USB speaker before setup. Review the licensed
+   guided-reply prompt set in [`sounds/README.md`](../sounds/README.md); it is
+   required for the two-way voice proof.
+3. From a reviewed repository clone on another computer, provision over LAN SSH:
 
    ```sh
    ./scripts/provision.sh admin@button-box-NNN.local
    ```
 
-   This transfers the installer's explicit source allowlist and runs setup on
-   the Pi. The installer validates every prompt before making system changes.
-   To use an alternate licensed prompt set, pass its directory with
-   `--guided-prompts DIR`. Alternatively, clone the repository onto the Pi and
-   run `./scripts/setup.sh` there as a non-root sudo-capable administrator.
-   Neither method transfers device runtime state, pairs WhatsApp, or starts
-   Button Box services.
+   Alternatively, clone onto that Pi and run `./scripts/setup.sh` as the
+   non-root administrator. Pass `--guided-prompts DIR` to provisioning only for
+   an alternate licensed prompt set. Neither path transfers runtime state,
+   enrolls a peer, or starts Button Box/Comitup services.
 
-   Updates migrate boot selection without changing the onboarding marker or
-   runtime component selection. The installer validates the staged generator,
-   removes the non-selected legacy boot link first, atomically installs the
-   generator, then removes the selected legacy link. It enables the
-   marker/reconciliation path only after a daemon reload proves that exactly
-   one generated dependency matches the marker. Repeating the migration is
-   safe. An unsafe marker or unexpected legacy link stops the update before
-   either legacy link is removed.
+   Setup installs the explicit source allowlist, validates prompts before system
+   changes, installs Tailscale without enrolling it, and holds the Tailscale
+   package for attended updates. On a fresh card it selects the lowest-numbered
+   ALSA capture device and USB playback device and records their card names in
+   `/etc/messagebox/env`; setup fails if either is missing. Existing environment
+   customization is otherwise retained.
 
-   Connect the microphone and USB speaker before running setup. On a fresh
-   installation, setup selects the lowest-numbered ALSA capture device and USB
-   playback device, then records their card names in `/etc/messagebox/env`;
-   setup fails if either is unavailable. Later updates preserve the existing
-   file and operator customization.
-
-   The installed audio-detection service discovers current ALSA card names at
-   boot and supplies four audio-device overrides through
-   `/run/messagebox-audio/audio.env`. Runtime and setup audio consumers wait
-   for detection. With one microphone and one USB speaker, moving their USB
-   ports while powered off should not require editing configuration. Live
-   hot-plug recovery and choosing among multiple microphones/speakers are not
-   guaranteed; power down before moving devices and repeat the physical check.
-
-   The Pi needs internet access during setup. See
+   At boot, audio detection resolves current ALSA card names into
+   `/run/messagebox-audio/audio.env`. With one microphone and one USB speaker,
+   moving their USB ports while powered off should not require configuration
+   edits. Live hot-plug recovery and selection among multiple devices are not
+   guaranteed; power down before moving hardware and repeat the physical test.
+4. The Pi needs Internet access during setup. See
    [Internet access for a fresh card](developer-onboarding.md#internet-access-for-a-fresh-card).
-   For an optionally shipped box that needs private, consented remote
-   maintenance, complete the [Tailscale remote-support procedure](remote-support.md)
-   while LAN access is still available. Tailscale is independent of the Button
-   Box application install and does not replace ordinary OpenSSH keys.
-4. Configure protected Wi-Fi onboarding with
-   `sudo messagebox-init-wifi-onboarding`.
-5. Print the displayed box number, hotspot name, password, and setup URL for the
-   matching box. Treat the hotspot password as a credential: do not commit it,
-   put it in shared logs, or retain an unprotected digital copy.
-6. Run `sudo messageboxctl reset-wifi`. Verify the hotspot if needed, then run
-   `sudo shutdown now` and package the printed insert with the powered-down box.
+5. Configure protected Wi-Fi onboarding:
+
+   ```sh
+   sudo messagebox-init-wifi-onboarding
+   ```
+
+6. Print that box's number, hotspot name, hotspot password and setup URL. Treat
+   the password and URL as private; do not commit them or retain an unprotected
+   digital copy. Arm recipient handoff, optionally verify the hotspot, then shut
+   down:
+
+   ```sh
+   sudo messageboxctl reset-wifi
+   sudo shutdown now
+   ```
+
    Do not complete browser onboarding during manufacturing.
 
-## Recipient setup
+Repeat the whole procedure for the second box before pairing.
 
-1. Power on Button Box.
-2. Join its setup hotspot with the supplied password and open the printed URL.
-3. Copy the setup URL before submitting Wi-Fi credentials. The setup hotspot
-   will disappear, and an iPhone may close its captive setup window.
-4. In the phone's Wi-Fi settings, join the exact network selected for the box
-   (including a separate IoT network), then open the copied URL in Safari or
-   Chrome. Closing the setup window does not prove the box connected. If the
-   address does not open, verify the phone's network and retry. If the setup
-   hotspot returns, reconnect to it and check the Wi-Fi name and password.
-5. Pair WhatsApp using a number beginning with `+` and its international country
-   code.
-6. Choose a recent WhatsApp person or group as the initial default recipient, or
-   enter a person's international phone number beginning with `+`. On a clean
-   account, the selected person or group must still send the linked number a
-   new message before the voice proof. Choosing **Do this later** pauses setup
-   and leaves messaging and NFC disabled.
-7. Ask the selected recipient to send a new voice note. Press the Button Box button to
-   hear it, record the prompted reply, review it, and press again to approve the
-   send. Messages received before selection are deliberately excluded.
-8. After the two-way proof, optionally allow-list more recent people or groups
-   in the recipient manager, or enter another international phone number
-   manually. You can switch the default among allowed recipients in the manager;
-   removing a recipient also removes that recipient's tag mappings.
-9. Select **Continue to NFC setup**. Hold a tag over the reader until Button Box
-   beeps, remove it, and choose the person or group it should represent. Pair as
-   many tags as needed; multiple tags may point to one recipient.
-10. An already-paired tag shows its current recipient and requires an explicit
-    **Reassign** before it can move. The flow reads tag identifiers but never
-    writes data to a tag.
-11. Choose **Skip NFC setup** before the first tag or **Done** after pairing.
-    Either action completes setup and activates messaging. If no tags are
-    mapped, the default recipient works without the NFC reader.
+## 2. Enroll both boxes in Tailscale
 
-The manufacturer must not complete these steps for the recipient.
+Tailscale is **required for messaging**, independently of whether remote support
+is wanted. Setup installs and starts `tailscaled` but deliberately leaves
+enrollment interactive. On each box, authorize it into the intended private
+tailnet using the exact device hostname:
 
-After setup, the same printed URL opens the canonical Button Box dashboard.
-Home shows connection and runtime health; Setup preserves the completed task
-list; Settings controls button behavior, message length, ringtone, volume,
-arrival signal, quiet hours, time zone, and the NFC confirmation beep. Activity
-contains the privacy-sensitive timeline, browser audio, and queue controls.
-Advanced contains concise health and listener-profile information.
+```sh
+sudo tailscale up --hostname="$(hostname)"
+sudo tailscale set --ssh=false --auto-update=false --accept-routes=false \
+  --advertise-routes= --advertise-exit-node=false --exit-node= --webclient=false
+tailscale status --self=true --peers=false
+```
 
-The dashboard intentionally has no login. Anyone on household Wi-Fi can change
-settings and play queued audio. Do not forward port 80 or publish the dashboard
-through a tunnel. Runtime binds only to the Wi-Fi interface.
+Complete the private browser authorization on each box. Do not share the
+authorization URL, node identity, tailnet address or raw status output publicly.
+Do not enable Funnel, Tailscale SSH, subnet routing or exit-node use. Confirm
+that both nodes are online and have the intended key-expiry policy. Unattended
+boxes may need deliberately disabled key expiry; record that exception and the
+local recovery/revocation procedure described in [Remote support](remote-support.md).
 
-If the reader is unavailable, Retry or skip NFC setup. Once any tag is mapped,
-runtime routing remains fail-closed when the NFC reader is unhealthy; it never
-guesses the default while mapped-card state is unsafe. Do not continue with
-`messagebox-dev-onboard`; it remains an independent prototype workflow.
+If the boxes also need consented private SSH/Serve dashboard support, use
+`./scripts/provision-tailscale.sh` and the separate support procedure instead of
+assuming messaging enrollment grants support access. That helper configures a
+no-login dashboard origin and needs its own ACLs. It does not configure the
+fixed-peer ACLs for you.
 
-Before deployment, run the [physical test scenarios](testing.md#physical-test-scenarios)
-on a spare device.
+## 3. Restrict peer traffic before browser pairing
 
-For an existing box, use the [manifest-bounded update and rollback
-procedure](bounded-updates.md). The fresh-install setup and provisioning paths
-also manage accounts, packages, configuration, and service enablement, so they
-are not an in-place release update.
+In the Tailscale admin console, create two directional, **node-specific** rules:
+
+| Source | Destination | Allowed TCP ports | Lifetime |
+| --- | --- | --- | --- |
+| Box A's exact node only | Box B's exact node only | 8765 and 8766 | Until pairing is complete |
+| Box B's exact node only | Box A's exact node only | 8765 and 8766 | Until pairing is complete |
+
+Use device-specific selectors, not a user, group, tag or broad tailnet rule that
+also includes support computers or other members. TCP 8765 carries authenticated
+messages/receipts; TCP 8766 is only for short-lived pairing offers. The peer
+protocol also checks the shared secret, literal source address and generation,
+so network reachability alone is not authorization.
+
+Keep separate support rules, if any, limited to the intended support devices and
+services (ordinary SSH TCP 22 and/or private Serve HTTPS TCP 443). **No support
+computer or other tailnet member gets access to 8765 or 8766.** Do not expose
+either peer port through Funnel or router port forwarding.
+
+Setup installs `/etc/nftables.d/messagebox-peer.nft` and the peer firewall unit.
+The chain accepts these ports only on `tailscale0` and drops them on other
+interfaces. `messagebox-peer.service` has a hard `Requires=` dependency on the
+firewall; this includes the scoped voice-proof receiver. The local firewall is a
+second boundary, not a substitute for the two-node ACLs.
+
+## 4. Complete browser offer, join and voice proof
+
+Perform these steps on **both** boxes with an operator able to coordinate the two
+households:
+
+1. Power on one box, join its setup hotspot with its supplied password, and open
+   its printed URL. Copy the URL before submitting Wi-Fi credentials; the
+   hotspot disappears and a phone may close its captive window.
+2. In the phone's Wi-Fi settings, join the exact network selected for that box,
+   including a separate IoT network, then reopen the copied URL in Safari or
+   Chrome. If the hotspot returns, reconnect and check the Wi-Fi details.
+   Repeat Wi-Fi setup on the other box.
+3. With both Tailscale nodes online and both directional ACLs active, open each
+   box's dashboard and continue to **Pair your Button Boxes**.
+4. On box A choose **Create a pairing offer**. Transfer its one-time phrase to
+   box B through a private channel and choose **Join with a pairing phrase**
+   there. The offer expires after five minutes. Do not paste the phrase into an
+   issue, shared log or public chat, and clear any temporary private copy after
+   use. The phrase has no long-term pair secret but still contains sensitive
+   pairing and node information.
+5. Wait for both dashboards to report the same fixed peer as paired. The
+   exchange verifies both Tailscale node identities and requires join plus
+   confirmation; an offer alone is not a completed pair.
+6. Start or resume the voice test on both dashboards. For each box, have the
+   other box record and send a **new** voice message, press this box's button to
+   hear it, record the prompted reply, review and approve it, then wait for the
+   peer to acknowledge durable inbox storage. The send swoosh means stored on
+   the peer, not listened. Both boxes must show received, played and replied;
+   then choose **Finish setup** on each.
+7. After pairing succeeds, remove TCP **8766 from both directional tailnet
+   rules**. Keep TCP 8765 restricted to the same two nodes. Temporarily restore
+   8766 only for a deliberate future pairing offer, then remove it again.
+
+Unpair/re-pair is deliberate and creates a new pair ID and secret. Old-generation
+jobs and requests are not delivered to a replacement peer. Never edit an old
+identity as a shortcut for pairing a different physical box.
+
+## 5. Operator verification
+
+On both boxes, check the enabled components and their required firewall:
+
+```sh
+messageboxctl services
+messageboxctl status
+systemctl is-active messagebox-peer-firewall.service messagebox-peer.service
+sudo nft list table inet messagebox_peer
+tailscale status --self=true --peers=false
+```
+
+Expect `button`, `peer`, and `dashboard` enabled/active, with the peer firewall
+active before the receiver. Review the nft output locally; do not post raw
+command output. The dashboard Home page should report the peer as reachable,
+not merely paired. Pairing state alone does not prove connectivity.
+
+Use `tailscale ping` or `tailscale status` privately to determine whether the
+path is direct or relayed. A direct path is desirable but not required: DERP or
+peer-relay delivery is acceptable when authenticated health and the complete
+two-way proof pass. Record a relay as a relay; never claim direct delivery from
+a successful message alone. Repeat the voice check after removing 8766.
+
+Verify from the household LAN and from a support computer that neither can reach
+8765 or the removed 8766 ACL, while each box can still exchange messages with
+its paired peer. Check that the send cue follows durable peer acceptance, actual
+playback produces a separate played receipt, and an offline peer retries the
+same job without creating a duplicate. A failed/missing cue must not trigger a
+resend. Reboot both boxes and repeat one exchange in each direction.
+
+Before deployment, run the applicable
+[physical test scenarios](testing.md#physical-test-scenarios) and the two-Pi
+checks in [Developer onboarding](developer-onboarding.md#real-two-pi-verification).
+Host tests and service-active output are not physical acceptance.
+
+The dashboard intentionally has no login. Anyone on household Wi-Fi, the active
+setup hotspot, or an authorized configured support origin can change settings
+and play queued audio. Do not forward port 80 or publish it through a tunnel.
+Settings cover button behavior, message length, ringtone, volume, arrival signal
+and quiet hours/time zone. Activity exposes privacy-sensitive outcomes, browser
+audio and queue controls to those same users.
+
+## Existing installations
+
+For a reviewed release on an existing box, use the
+[manifest-bounded update and rollback procedure](bounded-updates.md). Fresh
+setup/provisioning manages accounts, packages, configuration and enablement; it
+is not the bounded in-place release updater.
+
+The v0.2.0 cutover is one way for legacy messaging/card state. It selectively
+retains valid current-generation P2P data, moves retired private state into a
+root-only quarantine, and never maps an old external recipient to the fixed
+peer. Bounded rollback does not restore or re-enable the retired system. Read
+[One-way legacy cutover](bounded-updates.md#one-way-legacy-cutover) before
+applying it.
 
 ## Boot-mode recovery
 
-Use these checks only after stopping Button Box runtime and setup services.
-The marker must be either absent for runtime or a root-owned regular mode-0600
-file containing exactly `enabled` plus a newline for setup. Symlinks, devices,
-directories, unexpected content, and unreadable markers intentionally select
+Use these checks only after stopping Button Box runtime and setup services. The
+marker must be absent for runtime or be a root-owned regular mode-0600 file
+containing exactly `enabled` plus a newline for setup. Symlinks, devices,
+directories, unexpected content and unreadable markers intentionally select
 neither mode.
 
 After correcting an authorized marker or restoring reviewed unit files, run:
@@ -147,9 +228,9 @@ sudo systemctl start messagebox-mode-reconcile.service
 systemctl status messagebox-mode-reconcile.path messagebox-mode-reconcile.service
 ```
 
-Runtime mode should have `messagebox.target` active, Comitup inactive, and all
-enabled target components active. Setup mode should have the target inactive
-and Comitup active; verify either its connected home portal or its setup
-hotspot portal before calling recovery usable. Do not recreate either legacy
-`multi-user.target.wants` link. The generator-owned link under `/run` is
-ephemeral and must match the marker after every daemon reload.
+Runtime mode should have `messagebox.target` active, Comitup inactive, and every
+enabled target component plus the required peer firewall active. Setup mode
+should have the normal target inactive and Comitup active; verify the connected
+home portal or hotspot portal before calling recovery usable. Do not recreate
+legacy `multi-user.target.wants` links. The generator-owned link under `/run`
+is ephemeral and must match the marker after every daemon reload.

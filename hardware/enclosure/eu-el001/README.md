@@ -30,9 +30,9 @@ Nominal base size is **247 × 160 × 22.5 mm**. Lid size is **247.5 × 160 × 10
 
 The 62.5 × 62.5 × 20 mm microphone remains in a cradle with 0.6 mm side clearance and 0.5 mm roof clearance. Its centre is **Y=20 mm**, behind the speakers and above the Raspberry Pi bay. In S15 the opening faces the front of the lid (negative Y) and the stop wall faces the rear. Slide the microphone in from the front while the lid is removed and before installing the speakers; the rear case wall no longer blocks insertion.
 
-The three sound slots move to **Y=36, 40 and 44 mm**, behind the retained NFC roof outline. Their lengths remain 42, 48 and 42 mm, each 2 mm wide. The cradle crosses the internal front/rear construction boundary and is generated in both halves before joining.
+The three sound slots move to **Y=36, 40 and 44 mm**, behind a legacy reader-shaped roof outline retained only for enclosure compatibility. Their lengths remain 42, 48 and 42 mm, each 2 mm wide. The cradle crosses the internal front/rear construction boundary and is generated in both halves before joining.
 
-Pi/HAT height, microphone cable routing, speaker cable routing, acoustic performance and NFC use near the relocated slots all need physical verification. The existing central floor cable opening is retained, but its suitability for two speakers is unverified.
+Pi/HAT height, microphone cable routing, speaker cable routing and acoustic performance all need physical verification. The existing central floor cable opening is retained, but its suitability for two speakers is unverified. Fit or use of a legacy NFC reader is not evaluated or supported by the current product.
 
 ## Rebuild
 

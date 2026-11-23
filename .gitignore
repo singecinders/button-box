@@ -39,7 +39,6 @@ config/env
 *.p12
 *.pfx
 *auth-store*/
-*wacli-store*/
 
 # Private or unreviewed media and binary artifacts
 *.wav

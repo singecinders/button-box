@@ -13,14 +13,15 @@ Prices checked 27 Sep 2026; retailers change stock and pricing. We don't endorse
 | 4 | USB replacement speakers | 2 | — | Each measured at 86 × 80 × 102 mm (width × depth × height); USB leads required. Rear cross-sections, corner radii, grille details and connector positions remain modelling assumptions; see `parameters.json` |
 | 5 | EU USB mains supply | 1 | [Welectron €7.50](https://www.welectron.com/Offizielles-Raspberry-Pi-4-Steckernetzteil-USB-C-51V-3A) | Official 15 W USB-C, EU plug (also [BerryBase €7.90](https://www.berrybase.de/offizielles-raspberry-pi-usb-c-netzteil-5-1v-3-0a-eu-schwarz)) |
 | 6 | EG STARTS 100 mm illuminated arcade button, blue | 1 | [amazon.de €11.00](https://www.amazon.de/dp/B072JLSH34) | |
-| 7 | Waveshare PN532 NFC HAT | 1 | — | Seated directly on the Pi. Out of stock at every EU retailer checked on 27 Sep 2026 |
-| 8 | Full-size NFC cards | — | [nfc-tag-shop.de €1.69/pc from 10](https://www.nfc-tag-shop.de/NFC-Karte-PVC-85-6-x-54-mm-NTAG213-180-Byte-orange-matt/17068) | NTAG213, credit-card format; 3+ intended age |
-| 9 | Enclosure lid (EU S15, 3D-printed) | 1 | Print it | [lid-print.stl](exports/lid-print.stl) — 247.5 × 160 × 100.9 mm; check printer capacity |
-| 10 | Enclosure base (EU S15, 3D-printed) | 1 | Print it | [base-print.stl](exports/base-print.stl) — 247 × 160 mm; check print-bed capacity |
-| 11 | Mounting fasteners | — | [Conrad €16.95](https://www.conrad.de/de/p/thicon-models-20139-schraubensortiment-300-st-2898917.html) | M3 screw/nut/washer assortment, 300 pc |
-| 12 | Internal wiring / connectors | — | — | Match terminal sizes on your button before ordering |
-| 13 | Double-sided mounting tape | — | — | For speaker-pair retention; verify thickness against the S14 guide clearances |
-| 14 | PLA feedstock | — | [3DJake $18.05/kg](https://www.3djake.com/esun/pla-black-7?sai=11751) | eSUN PLA+, 1.75 mm |
+| 7 | Enclosure lid (EU S15, 3D-printed) | 1 | Print it | [lid-print.stl](exports/lid-print.stl) — 247.5 × 160 × 100.9 mm; check printer capacity |
+| 8 | Enclosure base (EU S15, 3D-printed) | 1 | Print it | [base-print.stl](exports/base-print.stl) — 247 × 160 mm; check print-bed capacity |
+| 9 | Mounting fasteners | — | [Conrad €16.95](https://www.conrad.de/de/p/thicon-models-20139-schraubensortiment-300-st-2898917.html) | M3 screw/nut/washer assortment, 300 pc |
+| 10 | Internal wiring / connectors | — | — | Match terminal sizes on your button before ordering |
+| 11 | Double-sided mounting tape | — | — | For speaker-pair retention; verify thickness against the S14 guide clearances |
+| 12 | PLA feedstock | — | [3DJake $18.05/kg](https://www.3djake.com/esun/pla-black-7?sai=11751) | eSUN PLA+, 1.75 mm |
 
 Slice the two `*-print` STLs in millimeters; the base floor and lid roof lie on Z=0.
 See [eu-el001/README.md](README.md) for CAD source, rebuild instructions and review notes.
+
+The Waveshare PN532 HAT and NFC cards used by older builds are retired and are
+not part of the current BOM. Do not purchase them for this enclosure.

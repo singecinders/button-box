@@ -9,12 +9,25 @@ from pathlib import Path
 
 PASS = "Passed"
 ALLOWED = {PASS, "Failed", "Blocked", "Not run", "Inconclusive", "Not fitted"}
-CASE_RE = re.compile(r"^\| (BB-[A-Z]+-[0-9]+) \| ([A-Z+]+) \|", re.MULTILINE)
+ACTIVE_MATRIX_RE = re.compile(
+    r"^## Matrix[ \t]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+CASE_RE = re.compile(
+    r"^\| (BB-[A-Z0-9]+-[0-9]+) \| ([A-Z]+(?:\+[A-Z]+)*) \|", re.MULTILINE
+)
+
+
+def active_matrix_cases(matrix_text):
+    """Return active rows only; retired historical sections are never inputs."""
+    rows = []
+    for section in ACTIVE_MATRIX_RE.finditer(matrix_text):
+        rows.extend(CASE_RE.findall(section.group(1)))
+    return rows
 
 
 def validate(run, matrix_text, expected_matrix_revision):
     errors = []
-    matrix_rows = CASE_RE.findall(matrix_text)
+    matrix_rows = active_matrix_cases(matrix_text)
     matrix = dict(matrix_rows)
     if not matrix:
         errors.append("matrix has no acceptance cases")
@@ -49,11 +62,11 @@ def validate(run, matrix_text, expected_matrix_revision):
         if status not in ALLOWED:
             errors.append(f"{case_id}: invalid status")
             continue
-        if status == "Not fitted" and not (
-            case_id.startswith("BB-NFC-") and run.get("features", {}).get("nfc") is False
-        ):
+        if status == "Not fitted":
+            # Every current matrix row is required. In particular, no legacy NFC
+            # feature flag can waive an active P2P or other current case.
             errors.append(f"{case_id}: Not fitted is not applicable")
-        elif status != PASS and status != "Not fitted":
+        elif status != PASS:
             errors.append(f"{case_id}: {status}")
         if status == PASS:
             observed = set(row.get("evidence", []))

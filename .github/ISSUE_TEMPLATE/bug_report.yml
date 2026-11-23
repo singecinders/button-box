@@ -4,7 +4,7 @@ title: "[Bug]: "
 body:
   - type: markdown
     attributes:
-      value: Do not include phone numbers, JIDs, Wi-Fi details, NFC identifiers, recordings, authentication data, or private addresses.
+      value: Do not include peer/pair/device/message identifiers, Tailscale node IDs or addresses, pairing phrases, credentials or authentication state, Wi-Fi details, legacy NFC identifiers, recordings, private URLs/addresses, or raw private command/log output.
   - type: textarea
     id: behavior
     attributes:
@@ -29,5 +29,5 @@ body:
     attributes:
       label: Privacy confirmation
       options:
-        - label: I removed secrets, personal data, recordings, device state, and private URLs.
+        - label: I removed peer/Tailscale identifiers and addresses, pairing phrases, secrets, personal/Wi-Fi/NFC data, recordings, device state, private URLs, and raw private output.
           required: true

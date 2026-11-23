@@ -1,218 +1,256 @@
 # Architecture
 
-Button Box runs as separate systemd services with constrained users and
-permissions. Runtime services use the `messagebox` account, while the web
-onboarding service uses `messagebox-onboarding`. systemd limits filesystem,
-device, and capability access. Wi-Fi management and reset operations retain the
-root access they require.
+Button Box is a voice-only, fixed two-box system. Two Raspberry Pis form one
+explicit pair and exchange Ogg Opus voice messages and played receipts over
+Tailscale. There is one fixed peer, no contact or group routing, no card-based
+routing, and no video or external messaging service. `BOX-n` is an inventory
+label, never a messaging identity.
 
-## Runtime services
+## Service topology
 
-`messagebox.target` groups the enabled runtime services:
-
-| Unit | Role |
-| --- | --- |
-| `messagebox-button.service` | Record, play, and send voice messages |
-| `messagebox-poller.service` | Queue voice notes and ordinary video soundtracks from configured contacts |
-| `messagebox-sync.service` | Keep one WhatsApp connection alive and the local store synchronized |
-| `messagebox-nfc.service` | Read recipient cards and maintain NFC selection state |
-| `messagebox-dash.service` | Serve the canonical household dashboard on the Wi-Fi interface |
-
-One exact default recipient is stored with the private contact allow-list. A
-recognized NFC selection has first priority for a standalone recording. With no
-card and no claimed inbound message, the exact sender of the newest message
-played within the last hour is preferred in both recording modes. An active
-replay remains the newest played message even while the dashboard hides it in
-the queue, in-flight, hold, or trash state. If that newest fresh route is invalid
-or no longer allowed, recording fails closed; it never selects an older sender
-or the default. The explicit default is used only when played history is absent
-or expired. Unknown-card state and stale or missing NFC reader health also fail
-closed before recent-sender routing.
-
-Continuous sync owns the writable WhatsApp store. Outbound voice notes,
-played reactions, and recording presence use an immediate lock attempt so the
-pinned client delegates them to the active sync connection immediately.
-Commands that require exclusive store access, such as recipient refresh, pause
-sync and retain their bounded lock wait.
-
-The poller accepts wacli media types `audio` and `video`, converts the first
-audio track to the same mono 48 kHz WAV queue format, and retains the exact
-originating chat and sender in the existing private routing sidecar. Ordinary
-videos are bounded by `MSGBOX_VIDEO_MAX_BYTES` and
-`MSGBOX_VIDEO_MAX_DURATION_S`. A download failure is retried; missing audio,
-invalid media, or a configured-limit rejection is recorded and skipped so later
-messages can continue in order. Routine service output reports only generic
-processing status and elapsed time; identifiers and routing details remain in
-the restricted routing sidecars and structured event log.
-
-The pinned wacli 0.17.1 client does not expose WhatsApp circular instant video
-notes. Those notes use the separate WhatsApp `ptvMessage` field, while that
-release only extracts `videoMessage`; no media metadata reaches `messages list`
-or `media download`. Ordinary videos are supported. Circular-note playback
-therefore remains unavailable until the pinned client gains that classification
-and download support, and must not be claimed from poller tests alone.
-
-A fresh valid NFC selection reserves the next button interaction for a new
-outbound message before any unread incoming message is claimed. The incoming
-queue stays intact for the following ordinary press. The selection is one-shot
-and expires when that recording interaction completes or is abandoned. In
-hold-to-record mode, releasing before the hold threshold cancels the selected
-recording intent without playing the queue or saving a silent recording.
-
-After successful playback, the private WAV and routing sidecar move into
-`queue/.played`. The dashboard shows up to 20 metadata records from the last 14
-days, newest first. Playable media is further bounded to the 10 newest files and
-128 MiB; a retained record whose media was pruned remains visible as
-unavailable. Requeueing gives the retained item a fresh queue-order filename so
-it follows messages already waiting, while its sidecar keeps the original
-history identity and reply route. The sidecar is published before the WAV. A
-locked history record names the actual replay file, so repeated or concurrent
-requests cannot create duplicate playable entries and an interrupted
-pre-publication attempt can be retried immediately. The same lock covers replay
-scans, player claim/release/recovery, and dashboard hold/trash moves. Archiving
-keeps the replay marker until the WAV move commits, so restart recovery cannot
-lose the marker and publish a duplicate. History reads, audio access, and
-requeue all enforce expiry without a polling service. Active replays remain part
-of routing history even though the dashboard suppresses their duplicate Recently
-played row. This covers voice notes and ordinary video soundtracks only; it does
-not add circular video-note support.
-
-## Setup services
+`messagebox.target` groups the enabled normal-runtime components. Individual
+components are enabled into that target; `messageboxctl` exposes only `button`,
+`peer`, and `dashboard` as selectable services.
 
 | Unit | Role |
 | --- | --- |
-| `comitup.service` | Use [Comitup](https://github.com/davesteele/comitup) to manage Wi-Fi and the setup hotspot through NetworkManager |
-| `comitup-web.service` | Serve the setup portal on the setup hotspot |
-| `messagebox-onboarding-home.service` | Serve the portal after Wi-Fi setup |
-| `messagebox-whatsapp-pairing.service` | Isolate WhatsApp pairing operations |
-| `messagebox-onboarding-nfc.service` | Read tags and own private tag-first pairing state |
-| `messagebox-onboarding-complete.path` | Watch for the content-free completion request |
-| `messagebox-onboarding-complete.service` | Validate setup and perform the fixed runtime handoff |
-| `messagebox-onboarding-voice.path` | Watch for the private fixed voice-proof request |
-| `messagebox-onboarding-voice-gate.service` | Validate the request and default before activating hardware |
-| `messagebox-onboarding-voice.target` | Run sync, polling, and the guided setup button without the normal runtime target |
-| `messagebox-mode-reconcile.path` | Reconcile current process state after the onboarding marker changes or an interrupted transition |
+| `messagebox-button.service` | Own GPIO, recording, playback, the durable voice/receipt senders, and local send/listened cues |
+| `messagebox-peer.service` | Receive authenticated messages and played receipts on TCP 8765, bound only to the configured local Tailscale address |
+| `messagebox-dash.service` | Serve the household dashboard on the current `wlan0` IPv4 address and, only when private support Serve is configured, on loopback |
+| `messagebox-peer-firewall.service` | Install the dedicated nftables chain before the peer receiver can start |
+| `messagebox-audio-detect.service` | Resolve the configured ALSA card names into `/run/messagebox-audio/audio.env` before button/dashboard audio use |
 
-Both setup portals use Gunicorn 23's `gthread` worker: one process, four request
-threads and at most 64 accepted connections. Its selector waits for request
-bytes before assigning a thread, so browsers' speculative empty connections
-cannot occupy the application's request slots. The previous direct-to-browser
-`sync` worker could wait on one empty socket and block unrelated pages and
-state requests until that socket closed. Adding more sync workers only moved
-that limit; it did not remove the blocking behavior.
+The peer service requires the firewall service. The nftables chain accepts TCP
+8765 and 8766 only on `tailscale0` and drops those ports on other interfaces;
+it does not replace tailnet ACLs. The pairing offer server also binds only to a
+literal Tailscale address. The dashboard is a different trust boundary on port
+80: it is not a proxy to either peer port.
 
-The four request threads also let pages and state requests proceed while a
-bounded Wi-Fi or pairing operation is waiting. Comitup proxy calls are
-serialized inside the adapter; state and settings retain their file locks and
-atomic writes. Ringtone preview uses the single process's nonblocking speaker
-lock. Connectivity proof runs on state requests, not application construction,
-so external network checks cannot prevent the HTML or static assets loading.
-This is a private LAN/hotspot portal, not a public Internet endpoint.
+Setup uses these additional units:
 
-## Boot-mode selection
+| Unit | Role |
+| --- | --- |
+| `comitup.service` / `comitup-web.service` | Manage Wi-Fi and serve the protected hotspot portal through NetworkManager |
+| `messagebox-onboarding-home.service` | Serve the same portal after household Wi-Fi is available |
+| `messagebox-peer-pairing.service` | Own pairing state and the private Unix-socket RPC used by the unprivileged setup portal |
+| `messagebox-onboarding-voice.path` / `messagebox-onboarding-voice-gate.service` | Validate a fixed mode-0600 voice request and the current pair before activating hardware |
+| `messagebox-onboarding-voice.target` | Run the scoped peer receiver and guided setup button, with the peer firewall required by the receiver |
+| `messagebox-onboarding-button.service` | Provide the receive/play/reply proof without starting the normal button service |
+| `messagebox-onboarding-complete.path` / `.service` | Validate a content-free completion request and perform the root-only runtime handoff |
+| `messagebox-mode-generator` / `messagebox-mode-reconcile.path` / `.service` | Select and reconcile exactly one boot mode from the root-owned setup marker |
+| `messagebox-wifi-reset.service` | Check the physical Wi-Fi reset gesture at boot |
+| `messagebox-wifi-change.path` / `.service` | Accept a narrow private request and apply a transactional root-only Wi-Fi change |
 
-The root-owned `/etc/messagebox-onboarding/enabled` marker is the only
-persistent mode authority. At every manager start and daemon reload,
-`messagebox-mode-generator` validates that marker without following links and
-generates one ephemeral `multi-user.target` dependency: Comitup when the marker
-contains the trusted setup value, or `messagebox.target` when the marker is
-absent. An unsafe marker fails closed and selects neither mode. Neither
-entrypoint is persistently enabled under `multi-user.target`.
+Both setup portals use one Gunicorn `gthread` process with four request threads
+and at most 64 accepted connections. Wi-Fi and pairing operations are bounded;
+state writes retain their file locks and atomic replacement. The portals are
+private hotspot/LAN interfaces, not public Internet endpoints.
 
-Completion and intentional Wi-Fi reset share one transition lock. Each actor
-records a transient reconciliation request before its first side effect, then
-commits its mode with one atomic marker unlink or replacement. The reconciler
-waits for the actor lock, reads the marker, stops the opposite entrypoint and
-starts the selected entrypoint. It never deletes Wi-Fi profiles, rewrites
-recipients, or repeats another transition side effect. The path watcher observes
-only atomic marker creation and unlink, so unrelated onboarding configuration
-writes cannot change process mode. Its `/run` request is consumed once
-before convergence, so a command failure is bounded and a later actor or marker
-event can request a fresh attempt.
+## Pairing identity and network authorization
 
-During the voice proof, Comitup continues to own connectivity and the
-setup portal while the shared sync and poller services run. The normal
-`messagebox.target`, button, dashboard, and NFC services remain conflicted and
-inactive.
+A pairing generation in `/var/lib/messagebox/state/peer.json` contains a random
+`pair_id`, distinct random local/peer device IDs, stable Tailscale node IDs and
+literal tailnet addresses, a display label, timestamps, and one shared random
+256-bit secret. The file is locked and atomically replaced with mode 0600.
+Configuration changes use the expected current pair ID so a concurrent unpair
+cannot be overwritten.
 
-Choosing the same default recipient is retry-safe. The private voice-proof
-request is persisted before recipient setup publishes the `testing` state, so
-an interrupted selection can be retried without choosing or routing to a
-different recipient.
+Browser offer/join works as follows:
 
-The NFC setup worker runs as `messagebox`, owns I2C and tone playback, and
-offers only a group-restricted Unix socket to the isolated web portal. A read
-tag UID is held privately for at most two minutes while the caregiver chooses
-an opaque recipient token. Browser responses contain labels, kinds, default
-state, counts, and progress only. Assignment reuses the contact store's atomic
-one-tag/one-recipient transaction; tags are never written.
+1. Both boxes resolve their own Tailscale node identity. The offering box
+   creates a five-minute, one-time phrase containing the offer code, proposed
+   pair ID, node/address and expiry, but not the long-term pair secret.
+2. The joining box validates the phrase and confirms the remote stable node ID
+   with Tailscale. It connects to TCP 8766 at the literal offering address and
+   joins from its own literal Tailscale address.
+3. The offering worker checks the one-time code, source address and Tailscale
+   node identity, then issues the shared pair secret. A second join/confirm
+   exchange activates the same generation on both boxes. Pairing rejects a
+   third party, self-pairing and an already configured different generation.
+4. The browser sees sanitized status and the deliberately displayed one-time
+   phrase. It never receives the long-term secret, raw message identifiers or
+   private event output. Treat the phrase itself as sensitive because it also
+   contains private node/address information.
 
-Skip or Done creates a fixed, content-free completion request. The root gate
-validates the completed recipient state and default, enables the button, sync,
-poller, canonical dashboard, and NFC reader under `messagebox.target`, removes
-the setup gate, reloads the boot selector, stops
-Comitup, restarts Avahi, and starts `messagebox.target`. Comitup publishes mDNS
-records during setup; stopping it can remove the hostname's IPv4 record after
-a collision with Avahi's own registration. Restarting Avahi after Comitup exits
-republishes the local hostname for runtime. The restart must succeed before
-runtime starts. A failed handoff restores the setup gate and requests Comitup
-restart, preserving the completion request for retry.
+The normal peer API uses protocol version 1 and plain HTTP inside Tailscale's
+WireGuard encryption; there is no second TLS stack or certificate authority.
+Every request requires the shared Bearer secret, the exact configured remote
+literal address, and an envelope whose pair ID, origin device and recipient
+device match the current generation. Pairing-time stable-node verification does
+not replace these runtime checks. Errors are small sanitized codes, not raw
+network or subprocess output.
 
-`messagebox-wifi-reset.service` is a one-shot boot check for the physical Wi-Fi
-reset gesture. The setup portal accesses Comitup through a restricted
-D-Bus policy. NetworkManager and Avahi provide network management and local name
-resolution.
+Endpoints are:
 
-WhatsApp pairing, recipient identities, message IDs, tag identifiers, and voice-proof
-correlation remain behind a group-restricted Unix socket owned by the private
-worker. The browser receives only opaque recipient tokens, labels, kinds, and
-content-free progress booleans. Person labels are international phone numbers;
-group labels use their WhatsApp names. Exact JIDs, message IDs, and tag UIDs never cross
-the worker boundary.
-Same-origin manual-number mutations accept a strict international number. The
-private worker converts it to the exact direct-chat identity and persists it in
-the same contact allow-list. A manual first choice starts the normal voice
-proof, while later manual additions do not replace the default unless the user
-explicitly chooses **Make default** in the completed recipient manager. The
-authoritative contact-store change takes effect immediately for no-card routing;
-a valid mapped NFC card still overrides it.
+- `POST /v1/messages`: a four-byte big-endian metadata length, bounded JSON
+  metadata, and Ogg Opus bytes. Metadata is at most 16 KiB, audio at most
+  2 MiB and 120 seconds, and the SHA-256, size, container, stream and duration
+  are checked. The content type is
+  `application/vnd.messagebox.message+octet-stream`.
+- `POST /v1/receipts/played`: a bounded JSON played receipt for an original
+  message in the same generation.
+- `GET /v1/health`: the same authentication, returning only protocol/pair
+  health rather than node addresses, secrets or audio metadata.
 
-## Canonical dashboard and settings
+Only mono 48 kHz Ogg Opus crosses the messaging boundary. The receiver uses
+file-only ffmpeg protocols and bounded ffprobe/ffmpeg operations, then publishes
+mono 48 kHz 16-bit WAV locally. It does not follow playlists or fetch network
+media.
 
-Setup and runtime serve the same mobile-first HTML, CSS, and JavaScript bundle.
-The bundle uses Home, Setup, Settings, Activity, and Advanced routes. Setup is a
-resumable task list; successful task boundaries remain in the existing atomic
-setup, recipient, voice-proof, and NFC stores. Runtime enables the same
-dashboard at port 80, bound specifically to `wlan0`'s current IPv4 address.
-When optional remote support is provisioned, runtime also opens the same port
-on loopback for private Tailscale Serve HTTPS proxying.
+Tailscale supplies routing and encryption, not the application protocol. Its
+coordination service exchanges connection metadata. Packets may travel directly
+or through end-to-end-encrypted DERP/peer-relay fallback; a relay is an accepted
+path when authenticated messaging and the voice proof work. Operators must
+report what Tailscale actually reports and never relabel relayed delivery as
+direct. No third-party application queue or backfill service exists.
 
-Caregiver behavior is stored in `/var/lib/messagebox-settings/settings.json`.
-The document is versioned, validated, revision checked, locked, and replaced
-atomically. A last-good snapshot is retained. The shared
-`messagebox-settings` group and setgid data directory allow the restricted
-setup and runtime accounts to use the same document without widening access to
-the private WhatsApp or recipient stores. The hardware loop snapshots settings
-at a confirmed interaction boundary, so a browser save never interrupts active
-playback, recording, or sending.
+## Durable messages, ACKs and crash recovery
 
-The dashboard deliberately has no login or physical confirmation. Anyone on
-the household Wi-Fi, on the protected setup hotspot while setup is active, or
-authorized to reach an optionally configured private tailnet origin can change
-caregiver settings and play queued audio. The runtime listener binds to Wi-Fi
-and, only when configured, loopback rather than every interface. The tailnet
-path accepts one device-local MagicDNS hostname through the loopback proxy and
-requires HTTPS same-origin mutations; Tailscale Funnel remains disabled. This
-is an accepted household-device risk; do not publish port 80 through a router
-or public tunnel. Browser queue operations use process-local opaque handles, so
-queue filenames, raw NFC identifiers, and internal message identifiers do not
+### Voice outbox
+
+A local version-2 outbox job binds its WAV digest and message ID to the current
+`pair_id`, local origin, sole peer recipient, optional `reply_to`, and flow.
+Standalone and guided-reply jobs use the same model. There is no fallback to a
+default, recent sender, contact, hostname or another pair.
+
+Jobs progress through `approving`, `pending`, `sending`, and either `failed` or
+completion. Only an approved job becomes pending. Startup removes incomplete
+temporary jobs, moves an unapproved `approving` job to `failed`, and returns a
+`sending` job to `pending`. Retrying the same message ID after a crash or lost
+ACK is safe because the receiver deduplicates it. A generation mismatch or
+permanent rejection fails closed; it never reroutes the job. Transient network,
+timeout and local availability failures retain the job for retry.
+
+### Inbox and message ACK
+
+The deduplication key is `(pair_id, origin_device, message_id)`; peer-supplied
+IDs are hashed before use in local filenames. An identical duplicate returns the
+original success response without adding another queue item. Reusing that key
+with different metadata or audio is rejected. Per-message locks and a queue
+admission lock serialize duplicates, capacity accounting and publication.
+
+Inbox records progress through `receiving`, `committed`, `published`, or a
+durable `rejected` state. The receiver stages and validates media, reserves
+capacity, publishes the sidecar before the WAV, fsyncs files and directories,
+and persists the `published` deduplication record before returning HTTP 200
+`status: "accepted"`. A `committed` record after a crash still needs durable
+media publication. Played-history archiving finalizes an interrupted record
+before it can move or prune that media. The `published` tombstone survives
+media pruning for the life of the generation, so a later duplicate can still be
+acknowledged without recreating audio.
+
+The sender validates the exact ACK body before recording acceptance, completing
+the local outbox job and queuing the send cue. Thus the cue means **the peer
+committed the message to its durable playable inbox**. It does not mean anyone
+listened. Cue notices are transient, expire after 30 seconds, and are not
+replayed after restart. A missing cue asset, interrupted cue or playback failure
+never causes the accepted message to be sent again.
+
+Authentication and validation failures are permanent. Local disk, decode
+timeout, capacity and availability failures are retryable; no ACK is sent for a
+partial or non-durable write. A lost ACK can therefore cause a network retry,
+but not a second playable inbox item.
+
+### Played receipts
+
+Successful playback enqueues a separate pair-bound played-receipt job before
+played media is archived. Receipt jobs have their own durable
+`pending`/`sending`/`failed`/`sent` states and startup recovery. The original
+sender correlates the receipt with a previously persisted sent-message record,
+commits it idempotently, and only then ACKs it. Correlation is written before
+the voice request, so a fast receipt cannot outrun local tracking.
+
+Receipt arrival creates a durable local listened announcement. Announcement
+claim/recovery is at least once: a power cut after sound output but before local
+completion can repeat an announcement. Exactly-once audible output is not
+claimed. Played receipts are independent of the initial durable-inbox ACK.
+
+## Queue, history and replay identity
+
+Incoming WAVs move through the playable queue, `.inflight`, `.hold`, `.trash`
+and `.played`. The sidecar retains `protocol: "p2p-v1"`, pair/origin/recipient,
+message ID, optional reply relationship and timestamps. Dashboard queue actions
+use process-local opaque handles; filenames and internal message IDs do not
 cross the browser boundary.
 
-Wi-Fi changes cross a narrow root boundary through a private mode-0600 request
-watched by `messagebox-wifi-change.path`. The root worker keeps the old
-NetworkManager profile while it connects to the candidate and repeats the
-association, address, route, DNS, and HTTPS proof. Only a proven candidate
-replaces the old profile. A failed candidate restores and rechecks the old
-profile; if that also fails, the worker reopens the protected setup hotspot.
-The password is supplied to `nmcli --ask` over stdin and is never placed in a
-process argument, response, status document, or log.
+Played history retains up to 20 metadata records for 14 days, with playable
+media bounded to the newest 10 files and 128 MiB. A record can remain visible
+after its media is pruned. Requeue uses a fresh queue-order/replay filename but
+keeps the original history and P2P message identity. The replay marker is
+committed before the WAV move, and one cross-process lock coordinates replay,
+player recovery, inbox finalization, hold/trash moves and pruning. Concurrent
+or interrupted requeues cannot publish duplicate playable copies. A replay
+remains correlated with its original message; it is not a new outbound route or
+a reason to choose any other peer.
+
+## Onboarding and boot-mode handoff
+
+The root-owned `/etc/messagebox-onboarding/enabled` marker is the sole
+persistent mode authority. At manager start and daemon reload, the generator
+accepts only a root-owned regular mode-0600 file containing exactly `enabled`
+and a newline. It creates one ephemeral `multi-user.target` dependency for
+Comitup in setup mode or `messagebox.target` when the marker is absent. Unsafe
+markers select neither mode; neither entrypoint has a persistent legacy boot
+link.
+
+Pairing persists the proof state before its fixed voice request. The root voice
+gate checks the request, current peer and generation-matched proof before
+starting only the scoped voice target. The normal target and dashboard remain
+out of that setup flow. The proof is complete only after this box received and
+played a message from the current peer and the peer acknowledged this box's
+reply. Both boxes perform the proof to demonstrate both directions.
+
+Completion and Wi-Fi reset share a transition lock and prequeue reconciliation.
+The completion gate holds a shared peer-configuration read lock through final
+startup, rechecks the current pair/proof, enables button, peer and dashboard,
+stops the scoped voice target, atomically removes the setup marker, reloads
+systemd, stops Comitup, restarts Avahi, and starts the runtime target. Failure
+after marker removal restores setup mode and requests Comitup again. Reset does
+not silently choose a new peer or rewrite runtime routing.
+
+## Dashboard, settings and Wi-Fi
+
+Setup and runtime share the same HTML, CSS and JavaScript with Home, Setup,
+Settings, Activity and Advanced routes. Caregiver settings live in
+`/var/lib/messagebox-settings/settings.json`; reads/writes are validated,
+revision checked, locked and atomic, with a last-good snapshot. The button loop
+takes a settings snapshot at a confirmed interaction boundary.
+
+The dashboard deliberately has **no login or physical confirmation**. Anyone
+on household Wi-Fi, the protected setup hotspot, or an authorized configured
+private tailnet origin can change settings, manage the peer, and play queued
+audio. Runtime binds to the current `wlan0` IPv4 address, plus loopback only
+when `MSGBOX_TAILSCALE_HOST` configures one exact MagicDNS origin for private
+Tailscale Serve. Serve requires HTTPS same-origin mutations; Funnel and
+Tailscale SSH are not enabled. Do not forward port 80, publish the dashboard,
+or expose peer ports to support computers.
+
+A Wi-Fi change crosses a mode-0600 request watched by the root path unit. The
+worker retains the old NetworkManager profile while proving association,
+address, route, DNS and HTTPS on the candidate. Only a proven candidate replaces
+the old profile. Failure restores and rechecks the old profile; if that fails,
+the protected setup hotspot returns. The password goes to `nmcli --ask` over
+stdin, never a process argument, response, status document or routine log.
+
+## Sandboxes and private data
+
+The peer receiver, pairing worker, setup portals and root gates use systemd
+restrictions including `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`,
+limited address families and explicit writable paths. The peer/pairing workers
+also use private devices and temporary directories. The firewall has only
+`CAP_NET_ADMIN` and a read-only rules file. These controls are unit-specific;
+do not assume every runtime unit has an identical sandbox.
+
+The root voice and completion gates mount `/var/lib/messagebox` read-only.
+They validate fixed requests and current-generation proof before making only
+their listed setup/systemd changes. They do not write pair credentials, media,
+outboxes or events through that read-only view.
+
+Pair configuration, one-time phrases, peer/node/device/message identifiers,
+Tailscale addresses, events, queue media and audio stay out of public status and
+routine logs. Public browser operations use labels, content-free progress and
+opaque handles. Support diagnostics require separate redaction; a no-login
+household dashboard is not an authorization mechanism for the peer API.
+
+For the one-way legacy cutover and its state-preservation boundaries, see
+[Manifest-bounded updates](bounded-updates.md#one-way-legacy-cutover).

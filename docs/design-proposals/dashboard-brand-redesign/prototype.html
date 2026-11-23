@@ -225,7 +225,7 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to dashboard</a>
-  <div class="proposal-strip">REVIEW PROTOTYPE · SAMPLE DATA · NOT CONNECTED TO A LIVE BOX</div>
+  <div class="proposal-strip">REVIEW PROTOTYPE · FIXED-PEER SAMPLE DATA · NOT CONNECTED TO A LIVE BOX</div>
 
   <header class="app-header">
     <div class="brand-row">
@@ -250,9 +250,8 @@
             <option value="ready">Ready household</option>
             <option value="attention">Needs attention</option>
             <option value="loading">Loading</option>
-            <option value="pairing">WhatsApp pairing code</option>
-            <option value="voice-test">First message proof</option>
-            <option value="nfc">NFC card waiting</option>
+            <option value="pairing">Fixed-peer pairing phrase</option>
+            <option value="voice-test">Two-way voice proof</option>
             <option value="error">Recoverable error</option>
           </select>
         </label>
@@ -270,30 +269,28 @@
         </div>
         <div class="status-grid" aria-label="Button Box health">
           <article class="status-tile good"><span class="status-label"><span class="dot-icon"></span>Wi-Fi</span><strong class="status-value">Connected<br><small>Home network</small></strong></article>
-          <article class="status-tile good"><span class="status-label"><span class="dot-icon"></span>WhatsApp</span><strong class="status-value">Linked</strong></article>
+          <article class="status-tile good"><span class="status-label"><span class="dot-icon"></span>Peer box</span><strong class="status-value">Reachable</strong></article>
           <article class="status-tile good"><span class="status-label"><span class="dot-icon"></span>Runtime</span><strong class="status-value">Ready</strong></article>
         </div>
         <div class="section-label"><h2>Useful now</h2><span>Caregiver controls</span></div>
         <div class="action-list">
           <a class="action-card" href="#settings"><span class="action-icon">◎</span><span><strong>Button and recording</strong><small>Choose tap-and-review or press-and-hold.</small></span><span class="chevron">›</span></a>
           <a class="action-card" href="#settings"><span class="action-icon">☾</span><span><strong>Sounds and quiet hours</strong><small>Ringtone, volume, lamp, and schedule.</small></span><span class="chevron">›</span></a>
-          <a class="action-card" href="#setup"><span class="action-icon">⌁</span><span><strong>Connections and recipients</strong><small>Wi-Fi, WhatsApp, recipients, and NFC cards.</small></span><span class="chevron">›</span></a>
+          <a class="action-card" href="#setup"><span class="action-icon">⌁</span><span><strong>Connections and pairing</strong><small>Wi-Fi, Tailscale, and your one peer box.</small></span><span class="chevron">›</span></a>
         </div>
       </section>
 
       <section class="route" data-view="setup" aria-labelledby="setup-title" hidden>
         <div class="route-title"><p class="eyebrow">Resumable setup</p><h1 id="setup-title" tabindex="-1">Make it ready for your family.</h1><p class="lede">Complete required tasks in any available order. Button Box saves every completed step.</p></div>
         <div class="notice"><span class="notice-icon">!</span><div><strong>One physical check remains</strong><p>Receive, play, record, and send one test message before calling this household ready.</p></div></div>
-        <div class="section-label"><h2>Required</h2><span>3 of 4 complete</span></div>
+        <div class="section-label"><h2>Required</h2><span>2 of 3 complete</span></div>
         <ol class="task-list">
           <li class="task-row complete"><span class="task-mark">✓</span><span><strong>Connect Wi-Fi</strong><br><small>Home network</small></span><span class="task-badge">Complete</span></li>
-          <li class="task-row complete"><span class="task-mark">✓</span><span><strong>Link WhatsApp</strong><br><small>Account connected</small></span><span class="task-badge">Complete</span></li>
-          <li class="task-row complete"><span class="task-mark">✓</span><span><strong>Choose a default recipient</strong><br><small>Family group</small></span><span class="task-badge">Complete</span></li>
-          <li class="task-row active"><span class="task-mark">4</span><span><strong>Test one whole message</strong><br><small>Receive → play → record → send</small></span><span class="task-badge">Continue</span></li>
+          <li class="task-row complete"><span class="task-mark">✓</span><span><strong>Pair exactly two boxes</strong><br><small>One verified fixed peer</small></span><span class="task-badge">Complete</span></li>
+          <li class="task-row active"><span class="task-mark">3</span><span><strong>Prove two-way voice</strong><br><small>Receive → play → reply stored on the peer</small></span><span class="task-badge">Continue</span></li>
         </ol>
         <div class="section-label"><h2>Optional</h2><span>Do now or later</span></div>
         <ol class="task-list">
-          <li class="task-row"><span class="task-mark">＋</span><span><strong>Pair NFC cards</strong><br><small>Choose family without a screen</small></span><span class="task-badge">Optional</span></li>
           <li class="task-row"><span class="task-mark">＋</span><span><strong>Personalize the box</strong><br><small>Button, sounds, quiet hours</small></span><span class="task-badge">Optional</span></li>
         </ol>
       </section>
@@ -316,35 +313,33 @@
             <label class="field">Master volume · 50%<input type="range" min="0" max="100" value="50"><span class="field-help">Voice messages, prompts, beeps, and ringtones.</span></label>
             <label class="field">New message signal<select><option>Ring and lamp</option><option>Ring only</option><option>Lamp only</option><option>Silent</option></select></label>
           </section>
-          <section class="card" aria-labelledby="quiet-heading"><h2 id="quiet-heading">Quiet hours and NFC</h2><label class="choice-card selected"><input type="checkbox" checked><span><strong>Enable quiet hours</strong><small>Messages wait without ringing or lighting the lamp.</small></span></label><div class="choice-grid two"><label class="field">Start<input type="time" value="20:00"></label><label class="field">End<input type="time" value="07:00"></label></div><label class="field">Timezone<input type="text" value="Europe/Lisbon"></label><label class="choice-card selected"><input type="checkbox" checked><span><strong>Beep when an NFC card is detected or confirmed</strong></span></label></section>
+          <section class="card" aria-labelledby="quiet-heading"><h2 id="quiet-heading">Quiet hours</h2><label class="choice-card selected"><input type="checkbox" checked><span><strong>Enable quiet hours</strong><small>Messages wait without ringing or lighting the lamp.</small></span></label><div class="choice-grid two"><label class="field">Start<input type="time" value="20:00"></label><label class="field">End<input type="time" value="07:00"></label></div><label class="field">Timezone<input type="text" value="Europe/Lisbon"></label></section>
           <button class="button full" data-toast="Settings saved. Changes apply at the next idle interaction.">Save settings</button>
         </form>
       </section>
 
       <section class="route" data-view="activity" aria-labelledby="activity-title" hidden>
-        <div class="route-title"><p class="eyebrow">Privacy-sensitive</p><h1 id="activity-title" tabindex="-1">What your box has done.</h1><p class="lede">A content-free household timeline: no transcripts, raw NFC identifiers, or internal message identifiers.</p></div>
+        <div class="route-title"><p class="eyebrow">Privacy-sensitive</p><h1 id="activity-title" tabindex="-1">What your box has done.</h1><p class="lede">A content-free household timeline: no transcripts, peer/device identifiers, or internal message identifiers.</p></div>
         <div class="notice privacy"><span class="notice-icon">i</span><div><strong>Voice stays in the message</strong><p>This page shows outcomes and queue controls, not what anyone said.</p></div></div>
         <div class="metric-grid" style="margin:16px 0"><div class="metric"><span>Sent</span><strong>8</strong></div><div class="metric"><span>Received</span><strong>11</strong></div><div class="metric"><span>Played</span><strong>10</strong></div><div class="metric"><span>Rings</span><strong>7</strong></div></div>
-        <section class="card"><div class="section-head"><h2>Recent interactions</h2><span class="pill good">Up to date</span></div><div class="activity-row"><span class="activity-symbol">✓</span><span><strong>Reply sent</strong><small>Reply · played, recorded, approved</small></span><time class="activity-time">10:42</time></div><div class="activity-row"><span class="activity-symbol">↓</span><span><strong>Message played</strong><small>New message · family group</small></span><time class="activity-time">09:16</time></div><div class="activity-row"><span class="activity-symbol">!</span><span><strong>Reply needs attention</strong><small>Recorded but not sent</small></span><time class="activity-time">Yesterday</time></div></section>
+        <section class="card"><div class="section-head"><h2>Recent interactions</h2><span class="pill good">Up to date</span></div><div class="activity-row"><span class="activity-symbol">✓</span><span><strong>Reply sent</strong><small>Reply · played, recorded, approved</small></span><time class="activity-time">10:42</time></div><div class="activity-row"><span class="activity-symbol">↓</span><span><strong>Message played</strong><small>New message · peer box</small></span><time class="activity-time">09:16</time></div><div class="activity-row"><span class="activity-symbol">!</span><span><strong>Reply needs attention</strong><small>Recorded but not sent</small></span><time class="activity-time">Yesterday</time></div></section>
         <div class="section-label"><h2>Messages</h2><span>Recoverable queue controls</span></div>
         <div class="segment-control" role="tablist" aria-label="Message location"><button role="tab" aria-selected="true">Queue · 1</button><button role="tab" aria-selected="false">On hold · 0</button><button role="tab" aria-selected="false">Trash · 1</button></div>
-        <article class="audio-card" style="margin-top:10px"><div class="row-between"><span><strong>Family member · Family group</strong><br><small class="field-help">Today, 09:16 · 18s</small></span><button class="button secondary">Play</button></div><div class="audio-wave" aria-hidden="true"></div><div class="button-row"><button class="button secondary" data-toast="Message moved to On hold.">Hold</button><button class="button danger" data-toast="Message moved to recoverable Trash.">Trash</button></div></article>
+        <article class="audio-card" style="margin-top:10px"><div class="row-between"><span><strong>Peer box · voice message</strong><br><small class="field-help">Today, 09:16 · 18s</small></span><button class="button secondary">Play</button></div><div class="audio-wave" aria-hidden="true"></div><div class="button-row"><button class="button secondary" data-toast="Message moved to On hold.">Hold</button><button class="button danger" data-toast="Message moved to recoverable Trash.">Trash</button></div></article>
       </section>
 
       <section class="route" data-view="advanced" aria-labelledby="advanced-title" hidden>
         <div class="route-title"><p class="eyebrow">Support and recovery</p><h1 id="advanced-title" tabindex="-1">Recover connections safely.</h1><p class="lede">Health and recovery tools stay explicit and reversible where the current system supports it.</p></div>
         <section class="card identity-card" aria-labelledby="technical-heading"><div class="section-head"><h2 id="technical-heading">Technical details</h2><span class="pill good">Online</span></div><div class="identity-grid"><div class="identity-item"><span>Network hostname</span><strong class="unit-id">button-box-demo</strong></div><div class="identity-item"><span>Software</span><strong class="unit-id">demo-build</strong></div></div><p class="field-help" style="margin:10px 0 0">For local network and software troubleshooting. The customer-facing Box ID is kept in the support footer below.</p></section>
         <div class="notice" style="margin:16px 0"><span class="notice-icon">!</span><div><strong>Household network access</strong><p>This dashboard has no login. Anyone on household Wi-Fi, the setup hotspot, or an authorized configured tailnet device can change settings and play queued audio.</p></div></div>
-        <details open><summary>Connections and recipients <span class="pill good">Healthy</span></summary><div class="details-body"><div class="action-list"><a class="action-card" href="#setup"><span class="action-icon">W</span><span><strong>Wi-Fi and WhatsApp</strong><small>Reconnect, relink, or continue setup.</small></span><span class="chevron">›</span></a><a class="action-card" href="#setup"><span class="action-icon">N</span><span><strong>Recipients and NFC cards</strong><small>Add, remove, select, pair, reassign, or unpair.</small></span><span class="chevron">›</span></a></div></div></details>
+        <details open><summary>Connections and fixed peer <span class="pill good">Reachable</span></summary><div class="details-body"><div class="action-list"><a class="action-card" href="#setup"><span class="action-icon">W</span><span><strong>Wi-Fi and Tailscale</strong><small>Reconnect or continue connection setup.</small></span><span class="chevron">›</span></a><a class="action-card" href="#setup"><span class="action-icon">P</span><span><strong>Manage one peer box</strong><small>Review the pair or deliberately unpair and create a new generation.</small></span><span class="chevron">›</span></a></div></div></details>
         <details><summary>Change household Wi-Fi <span>+</span></summary><div class="details-body"><label class="field">New Wi-Fi name<input type="text" placeholder="Network name"></label><div class="notice" style="margin:12px 0"><span class="notice-icon">↺</span><div><strong>The old Wi-Fi is kept during checks</strong><p>If the new network fails, Button Box restores the old one. If recovery also fails, the protected setup hotspot returns.</p></div></div><button class="button">Test and change Wi-Fi</button></div></details>
-        <details><summary>Listener profiles <span>+</span></summary><div class="details-body"><p class="field-help">Names and listened sounds for allowed household listeners. GPIO, audio devices, microphone gain, retry timing, and service internals remain operator-only.</p><button class="button secondary">Add listener profile</button></div></details>
+        <details><summary>Fixed-peer privacy <span>+</span></summary><div class="details-body"><p class="field-help">Messages use only the current pair. Durable inbox acceptance is separate from actual playback and its played receipt. GPIO, audio devices, microphone gain, retry timing, Tailscale policy, and service internals remain operator-only.</p></div></details>
       </section>
 
-      <section class="route" data-view="pairing" aria-labelledby="pairing-title" hidden><div class="card stage"><p class="eyebrow">WhatsApp pairing</p><h1 id="pairing-title" tabindex="-1" style="margin-inline:auto">Enter this code.</h1><p class="lede" style="margin-inline:auto">In WhatsApp, open Linked devices, choose Link a device, then Link with phone number.</p><div class="pairing-code" aria-label="Sample pairing code">ABCD 1234</div><div class="button-row" style="justify-content:center"><button class="button">Copy code</button><button class="button secondary">Cancel</button></div><p class="field-help" role="status" aria-live="polite" style="margin-top:16px">Waiting for you to enter this code in WhatsApp…</p></div></section>
+      <section class="route" data-view="pairing" aria-labelledby="pairing-title" hidden><div class="card stage"><p class="eyebrow">Fixed-peer pairing</p><h1 id="pairing-title" tabindex="-1" style="margin-inline:auto">Continue on the other box.</h1><p class="lede" style="margin-inline:auto">Copy this short-lived phrase privately, then choose Join with a pairing phrase on the other Button Box. This sample is not a real offer.</p><div class="pairing-code" aria-label="Synthetic invalid sample pairing phrase">BBP1.sample-only</div><div class="button-row" style="justify-content:center"><button class="button">Copy sample phrase</button><button class="button secondary">Cancel</button></div><p class="field-help" role="status" aria-live="polite" style="margin-top:16px">Waiting for the other box to verify, join, and confirm…</p></div></section>
 
-      <section class="route" data-view="voice-test" aria-labelledby="voice-title" hidden><div class="card stage"><p class="eyebrow">Try your Button Box</p><h1 id="voice-title" tabindex="-1" style="margin-inline:auto">Say hello to your family.</h1><p class="lede" style="margin-inline:auto">Use the physical box. This page records only whether each step completed.</p><div class="proof-list"><div class="proof-row done"><span class="task-mark">✓</span><strong>Voice message received</strong></div><div class="proof-row done"><span class="task-mark">✓</span><strong>Message played on Button Box</strong></div><div class="proof-row"><span class="task-mark">3</span><strong>Record and send a reply</strong></div></div><p role="status">Waiting for the physical button…</p></div></section>
-
-      <section class="route" data-view="nfc" aria-labelledby="nfc-title" hidden><div class="card stage"><p class="eyebrow">NFC setup</p><div class="stage-art" aria-hidden="true">NFC</div><h1 id="nfc-title" tabindex="-1" style="margin-inline:auto">Hold a card over Button Box.</h1><p class="lede" style="margin-inline:auto">Keep it near the reader until Button Box beeps. After the beep, you can remove it.</p><p class="pill attention" role="status">Waiting for a card…</p><p class="field-help">2 cards paired.</p><div class="button-row" style="justify-content:center"><button class="button secondary">Back</button><button class="button">Done</button></div></div></section>
+      <section class="route" data-view="voice-test" aria-labelledby="voice-title" hidden><div class="card stage"><p class="eyebrow">Try your Button Box</p><h1 id="voice-title" tabindex="-1" style="margin-inline:auto">Say hello to your family.</h1><p class="lede" style="margin-inline:auto">Use the physical box. This page records only whether each step completed.</p><div class="proof-list"><div class="proof-row done"><span class="task-mark">✓</span><strong>Voice message received</strong></div><div class="proof-row done"><span class="task-mark">✓</span><strong>Message played on Button Box</strong></div><div class="proof-row"><span class="task-mark">3</span><strong>Reply stored on the peer box</strong></div></div><p role="status">Waiting for the physical button…</p></div></section>
 
       <section class="route" data-view="error" aria-labelledby="error-title" hidden><div class="card stage"><p class="eyebrow" style="color:var(--red)">Connection needs attention</p><div class="stage-art" style="background:var(--red-soft);color:var(--red)" aria-hidden="true">!</div><h1 id="error-title" tabindex="-1" style="margin-inline:auto">Button Box did not respond.</h1><p class="lede" style="margin-inline:auto">Your saved choices were not overwritten. Check that this phone is on the same household Wi-Fi, then try again.</p><div class="button-row" style="justify-content:center"><button class="button">Try again</button><a class="button secondary" href="#advanced">Recovery options</a></div></div></section>
 
@@ -360,12 +355,11 @@
             </div>
             <p>Share this Box ID when you ask for help. It identifies this physical box; it is not the network name.</p>
             <p class="support-status" id="box-id-copy-status" role="status" aria-live="polite"></p>
-            <p><strong>Prototype boundary:</strong> BOX-DEMO is sample identity data. Durable Box ID storage and recovery after a reimage are not implemented yet.</p>
+            <p><strong>Prototype boundary:</strong> BOX-DEMO is sample identity data. The production persistence and reimage-recovery contract is documented separately.</p>
           </section>
           <section class="support-panel" aria-labelledby="community-heading">
-            <strong id="community-heading">Meet other Button Box owners</strong>
-            <p>Join the WhatsApp community for ideas, questions, and shared experience.</p>
-            <a class="button community" href="https://chat.whatsapp.com/FJ8LYL79k8zEMfoiyPjLPb?mode=gi_t" target="_blank" rel="noreferrer">Join the WhatsApp community</a>
+            <strong id="community-heading">Peer connection help</strong>
+            <p>Ask the operator to check the two-node Tailscale rules and peer health. Never share a pairing phrase, pair secret, node address, recording, or private log output.</p>
           </section>
         </div>
       </footer>
@@ -380,7 +374,7 @@
   <script>
     "use strict";
     const canonicalRoutes = new Set(["home", "setup", "settings", "activity", "advanced"]);
-    const previewViews = new Set(["pairing", "voice-test", "nfc", "error"]);
+    const previewViews = new Set(["pairing", "voice-test", "error"]);
     const stateSelect = document.getElementById("preview-state");
     const toast = document.querySelector(".toast");
     let toastTimer;
@@ -396,7 +390,7 @@
 
     function applyState(value) {
       const header = document.getElementById("header-health");
-      if (value === "pairing" || value === "voice-test" || value === "nfc" || value === "error") {
+      if (value === "pairing" || value === "voice-test" || value === "error") {
         showView(value);
         header.className = `pill ${value === "error" ? "danger" : "attention"}`;
         header.innerHTML = `<span class="signal" aria-hidden="true"></span><span>${value === "error" ? "Attention" : "Setup"}</span>`;

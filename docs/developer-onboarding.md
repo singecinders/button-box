@@ -2,43 +2,42 @@
 
 ## Consumer and developer boundaries
 
-Consumer setup verifies Wi-Fi and WhatsApp, selects an initial default
-recipient, proves one received-and-replied voice exchange, and then exposes a
-recipient manager where the default can be changed, optionally pairs NFC tags,
-and then activates the normal runtime. Zero, partial, or full tag coverage is
-valid.
-During the proof it starts only the scoped setup sync, poller, and guided
-button target; the normal `messagebox.target` remains gated. Consumer completion
-enables button, sync, poller, NFC reader, and the canonical dashboard. With no
-card mappings, NFC cannot affect the default-recipient route.
+Consumer setup verifies Wi-Fi, pairs exactly two Tailscale-enrolled boxes with a
+one-time browser offer/join, proves receive → play → reply on each box, and then
+activates the normal runtime. During the proof it starts only the scoped peer
+receiver/firewall and guided setup button; the normal `messagebox.target`
+remains gated. Completion enables `button`, `peer`, and `dashboard`. One fixed
+peer is the only route; there are no contacts, groups, card mappings or fallback
+recipients.
 
-`messagebox-dev-onboard` is an independent prototype workflow. It pairs
-WhatsApp, configures contacts and the dashboard, tests hardware, and can start
-runtime services; it does not configure Wi-Fi. Development devices may use a
-valid lowercase ID instead of the numbered shipping hostname defined in
-[Installation](installation.md).
+`messagebox-dev-onboard` is an independent prototype workflow. It verifies or
+starts Tailscale enrollment, explains the two-node ACLs, checks that browser
+pairing and the voice proof are complete, tests hardware, and can start P2P
+services. It does not configure Wi-Fi and is not a continuation or substitute
+for browser onboarding. Development devices may use a valid lowercase ID instead
+of the numbered shipping hostname defined in [Installation](installation.md).
 
 ## Internet access for a fresh card
 
-A fresh Pi needs temporary Wi-Fi, routed Ethernet, or macOS Internet Sharing
+A fresh Pi needs temporary Wi-Fi, routed Ethernet or macOS Internet Sharing
 during setup. For a direct cable from a Mac, open **System Settings > General >
 Sharing > Internet Sharing**, share Wi-Fi to the USB Ethernet adapter, and turn
 sharing on. Reconnect the cable or reboot the Pi to request a DHCP lease.
 
-Provision from the repository root on the development computer:
+Provision each Pi from the repository root on the development computer:
 
 ```sh
 ./scripts/provision.sh admin@button-box-001.local
 ```
 
-Provisioning refuses to connect to the Pi if any required prompt is absent.
-This keeps a clean card from reaching recipient onboarding with an unusable
-button service. Pass `--guided-prompts DIR` to test an alternate licensed set.
+Provisioning refuses to connect if any required guided prompt is absent. Pass
+`--guided-prompts DIR` to test an alternate licensed set. Use the Pi's `.local`
+hostname rather than assuming a fixed address. Setup installs Tailscale but does
+not enroll it; enroll both boxes and configure the exact two-node TCP
+8765/8766 rules as described in [Installation](installation.md). Turn Internet
+Sharing off before testing consumer Wi-Fi onboarding.
 
-Use the Pi's `.local` hostname instead of assuming a fixed address. Turn
-Internet Sharing off before testing consumer Wi-Fi onboarding.
-
-## Reprovision a test box
+## Reprovision a disposable test box
 
 On a disposable test box reachable over SSH, run:
 
@@ -46,25 +45,33 @@ On a disposable test box reachable over SSH, run:
 ./scripts/dev/reprovision.sh admin@button-box-001.local
 ```
 
-The helper requires confirmation. It preserves the operating system, packages,
-users, NetworkManager profiles, contacts, incoming queue, and hardware
-configuration. It deletes generated onboarding credentials and state, WhatsApp
-authentication, and pending outbound recordings so they cannot be sent through
-a newly paired account. It is not a clean-card installation test.
+The helper requires confirmation and validates the expected hostname and machine
+ID. It preserves Raspberry Pi OS, packages, users, the current NetworkManager
+profile and hardware configuration. It deletes generated Wi-Fi onboarding
+credentials/state, fixed-peer pairing/proof state, played-receipt state and
+pending outbound recordings, then calls canonical provisioning. It is not a
+clean-card installation test or a backup.
+
+Do not rely on old incoming media surviving this workflow: after the helper
+deletes the generation, the subsequent one-way migration cannot validate old
+P2P sidecars against it and can quarantine queue/events rather than leave them
+usable. Use a freshly imaged pair for first-install acceptance and a separate
+approved backup for anything that must be preserved.
 
 ## Reset consumer Wi-Fi
 
 Follow [Installation](installation.md) for first-time initialization and
-manufacturer handoff. To return an initialized test Pi to onboarding mode, run:
+manufacturer handoff. To return an initialized test Pi to onboarding mode:
 
 ```sh
 sudo messageboxctl reset-wifi
 ```
 
-`reset-wifi` deletes every saved infrastructure Wi-Fi profile, stops runtime
-services, resets onboarding state, enables onboarding for future boots, and
-starts the setup hotspot. It does not delete contacts or queued incoming
-messages.
+`reset-wifi` deletes saved infrastructure Wi-Fi profiles, stops runtime services,
+resets Wi-Fi onboarding state, enables onboarding for future boots and starts
+the setup hotspot. It does not unpair the fixed peer or intentionally delete the
+runtime voice queue/outboxes. It is not a factory reset, and the generation's
+voice proof may need to be resumed before completion.
 
 ## Standalone developer flow
 
@@ -74,52 +81,25 @@ Run locally as a non-root sudo-capable administrator:
 messagebox-dev-onboard
 ```
 
-Or run it remotely:
+Or run remotely in an interactive terminal:
 
 ```sh
 ssh -t admin@button-box-001.local messagebox-dev-onboard
 ```
 
-The flow stops Button Box services before configuration and testing. If it
-exits early, they may remain stopped. It shows synced chats and their exact JIDs.
-To list them again later, run:
+The flow stops Button Box services before checks. If it exits early, they may
+remain stopped. It requires a paired current peer whose voice proof is complete;
+it does not print node addresses, pair/device/message IDs, phrases or secrets.
+After successful hardware checks it runs the equivalent of:
 
 ```sh
-sudo -u messagebox -H env \
-  WACLI_STORE_DIR=/var/lib/messagebox/wacli \
-  WACLI_SYNC_MAX_DB_SIZE=2GB \
-  /usr/local/bin/wacli --read-only chats list --limit 200
+sudo messageboxctl enable button peer dashboard
+sudo messageboxctl start
 ```
 
-Use the exact `CHAT_JID` shown. Group JIDs look like `123456789@g.us`;
-direct-chat JIDs look like `15551234567@s.whatsapp.net`. Never infer a JID from
-a display name or phone number.
-
-## Contacts and routing
-
-These examples use synthetic JIDs:
-
-```sh
-messagebox-contact add "Family" 123456789@g.us
-messagebox-contact enroll 123456789@g.us
-messagebox-contact list
-messagebox-contact remove 123456789@g.us
-```
-
-`add` arms enrollment for the first NFC card for five minutes. Both
-`messagebox-nfc.service` and `messagebox-button.service` must be active, with
-`MSGBOX_NFC_DETECTION_BEEP` enabled. Use `--no-card` only when deliberately
-adding a contact without a card:
-
-```sh
-messagebox-contact add "Direct example" 15551234567@s.whatsapp.net --no-card
-```
-
-The contact store has an explicit default recipient. With no valid card
-selection, standalone recordings route to that default. A recognized card can
-override it within the selection window (30 seconds by default). A missing
-default or an unknown or invalid card state blocks rather than guessing or
-rerouting. Replies to incoming messages always use the exact originating chat.
+and fails back to disabled selected components if a required service does not
+become active. An explicit override can leave hardware failures acknowledged,
+but that is not physical acceptance.
 
 ## Service control
 
@@ -129,31 +109,93 @@ rerouting. Replies to incoming messages always use the exact originating chat.
 ```sh
 messageboxctl services
 messageboxctl status
-messageboxctl logs poller
+messageboxctl logs peer
 messageboxctl logs onboarding
 sudo messageboxctl restart
-sudo messageboxctl enable button sync poller nfc
+sudo messageboxctl enable button peer dashboard
 sudo messageboxctl disable dashboard
 ```
 
-Service names are `button`, `sync`, `poller`, `dashboard`, and `nfc`. Consumer
-voice proof uses `messagebox-onboarding-voice.target` and
-`messagebox-onboarding-button.service`; they are not operator-selectable runtime
-services. Tag pairing uses `messagebox-onboarding-nfc.service`, not the normal
-runtime NFC daemon.
+Selectable service names are exactly `button`, `peer`, and `dashboard`; logs also
+accept `onboarding`. The peer firewall is a required dependency shown by
+`messageboxctl status`, not a fourth selectable service. Consumer voice proof
+uses `messagebox-onboarding-voice.target` and
+`messagebox-onboarding-button.service`; those are not operator-selectable
+runtime services.
 
-## Hardware and dashboard
+## Hardware and dashboard checks
 
-The hardware test checks network access, speaker, microphone, LED, button,
-PN532/card detection, and WhatsApp authentication. It does not send a message or
-display NFC IDs. Run it directly only in an interactive terminal as the
-`messagebox` service user:
+The interactive hardware test checks Internet access, speaker, microphone and
+recording playback, LED, physical button, Tailscale enrollment and readable
+fixed-peer configuration. It sends no message and does not prove peer health,
+firewall/ACL behavior or a voice exchange. Its temporary recording is removed on
+exit. Run it only in an interactive terminal as the `messagebox` service user:
 
 ```sh
 sudo -u messagebox -H /opt/messagebox/dev/hardware-test.sh
 ```
 
-The dashboard has no login. Prefer binding `MSGBOX_DASH_BIND` to the Pi's
-Tailscale IPv4 address. Binding to `0.0.0.0` exposes it on every connected
-network; use that setting only on a trusted network. An empty bind keeps the
-dashboard unavailable.
+The dashboard has no login. Normal runtime resolves `MSGBOX_DASH_BIND=wlan0` to
+its current IPv4 address and adds loopback only for an explicitly configured
+private Serve hostname. Do not bind it to every interface or publish it. Peer
+TCP 8765 and short-lived pairing TCP 8766 are separate from the dashboard and
+bind only to the configured literal Tailscale address.
+
+## Repository checks
+
+Run the complete host-side gate before considering a change complete:
+
+```sh
+make check
+```
+
+This runs Python and JavaScript tests, Python/shell syntax checks, Ruff,
+ShellCheck and frontend lint. Tests must remain independent of real credentials,
+tailnets and physical hardware. Add focused contract tests for changed behavior,
+including restart/idempotency, source/generation rejection and failure
+boundaries where relevant.
+
+When adding or renaming an installed runtime file, review the explicit
+allowlists in `scripts/setup.sh` and `scripts/provision.sh`. For a bounded-release
+file, also update `scripts/dev/release-manifest.py` and
+`scripts/install/bounded_update.py` so the canonical manifest and updater agree.
+Check systemd units, users/groups, writable paths, runtime directories and the
+peer/onboarding nftables inputs.
+
+## Real two-Pi verification
+
+Host tests do not establish physical acceptance. On the exact candidate revision,
+use two identified Pis, authorized synthetic/non-sensitive test coordination,
+and record what was actually observed without publishing private identifiers or
+audio. At minimum, exercise the applicable checks:
+
+1. Fresh two-card setup, audio detection, Wi-Fi onboarding, Tailscale enrollment
+   on both boxes, exact two-node TCP 8765/8766 rules, browser offer/join and
+   removal of 8766 after pairing.
+2. The receive/play/reply proof on both boxes in both recording modes, speaker
+   and microphone quality, GPIO/LED, quiet hours and cold reboot.
+3. Both direct Tailscale delivery and DERP/peer-relay delivery. Failure to
+   establish and prove either path blocks acceptance. Record each observed path
+   honestly; a successful message alone does not prove a direct path.
+4. The local nftables chain, LAN refusal of peer ports, no support-computer
+   access to 8765/8766, Funnel/Tailscale SSH disabled, and support TCP 22/443
+   rules kept separate.
+5. Offline retry and lost-ACK recovery with the same message ID, no duplicate
+   playable inbox item, permanent rejection without rerouting, and crash windows
+   around `committed`, `published`, local completion and played-receipt jobs.
+6. The send swoosh only after durable peer-inbox ACK, actual playback/listened
+   receipt separately, and no message retry when the cue is missing, interrupted
+   or cannot play.
+7. Unpair/re-pair generation binding: old jobs/requests never become valid for
+   the replacement peer. Queue, hold/trash, retention and replay retain their
+   original P2P/history identity without duplicate publication.
+8. Wi-Fi candidate rollback/hotspot recovery, read-only root gates, setup/
+   runtime mode reconciliation, key-expiry/revocation and local Tailscale
+   recovery.
+9. On a disposable legacy-cutover fixture, selective current-P2P preservation,
+   root-only quarantine and no implicit identity mapping. On a P2P-to-P2P bounded
+   update and rollback, verify that current P2P state remains, legacy services
+   stay retired, and the restored build can read that state.
+
+A docs-only host check, a rendered dashboard, `systemctl is-active` or a single
+one-way send is not a substitute for this pair-level evidence.

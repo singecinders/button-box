@@ -3,8 +3,8 @@
 The shared onboarding and household dashboard show the physical inventory **Box ID**
 in the support footer, not the header. Both `/api/state` implementations return
 `box_id`: an assigned `BOX-` number or JSON `null`. This is public household support
-information, not a credential. It is never derived from the hostname, WhatsApp
-account, NFC card, or message identifiers.
+information, not a credential. It is never derived from the hostname, Tailscale
+node, pair/device identity, or message identifiers.
 
 ## Assign an existing inventory ID
 
@@ -42,5 +42,5 @@ and inventory record and reinstall the same verified assignment after reimage.
 Never clone an assigned identity onto a different physical unit.
 
 An assigned ID, working Copy button or queued ringtone request does not prove that
-the unit receives, plays, records or delivers WhatsApp messages. Those remain
-separate physical acceptance checks.
+the unit pairs with the intended peer, receives, plays, records or delivers P2P
+voice messages. Those remain separate physical two-box acceptance checks.

@@ -109,7 +109,7 @@
     "unresolved": [
       "Both replacement speakers are treated as plain 86 x 102 x 80 mm boxes; rear cross-sections, corner radii, grille details and actual connector positions are unmeasured.",
       "The pair uses centres X -45 and +45 mm with 1.0 mm nominal guide clearance and a 2.0 mm low central divider. Double-sided tape provides the main retention; tape thickness, speaker insertion and guide engagement need physical verification.",
-      "S14 increases shell depth to 160 mm and height to 108.4 mm. The microphone moves above the rear Pi bay to Y 20 mm to avoid the taller speakers; S15 reverses the cradle so it opens toward the front for insertion with the lid removed and has its stop wall at the rear. Pi/HAT height, cable routing, acoustic performance and NFC use near the relocated rear slots need physical verification.",
+      "S14 increases shell depth to 160 mm and height to 108.4 mm. The microphone moves above the rear Pi bay to Y 20 mm to avoid the taller speakers; S15 reverses the cradle so it opens toward the front for insertion with the lid removed and has its stop wall at the rear. Pi/HAT height, cable routing and acoustic performance need physical verification. Legacy reader fit near the rear slots is not evaluated or supported by the current product.",
       "The former central upper speaker ledge/ramp and printable front transition are removed for the compact tall-speaker layout. Roof clearance is 1.4 mm above the nominal speaker envelopes.",
       "Cable envelopes and bends remain unmeasured; the existing central floor cable opening is retained but its suitability for two speakers is unverified.",
       "Exterior lid width compensation is retained from V7, not applied to the speaker pockets."

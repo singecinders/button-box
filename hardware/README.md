@@ -1,5 +1,11 @@
 # Hardware
 
+> [!IMPORTANT]
+> The current product is fixed two-box, voice-only P2P. PN532 readers, cards and
+> card-routing software are retired and have no current support. Do not buy,
+> wire, configure or test them for this release. Historical diagrams and HAT
+> notes below are retained only to explain old enclosures and legacy builds.
+
 ## BOM
 
 Two build versions exist: the **US reference build** below (pairs with the [Original / US enclosure](enclosure/README.md)), and the **EU build** ([EU BOM](enclosure/eu-el001/BOM.md), pairs with the [EU S15 enclosure](enclosure/README.md)).
@@ -13,24 +19,23 @@ Two build versions exist: the **US reference build** below (pairs with the [Orig
 | iUniker 5 V / 4 A USB-C Pi 4 power supply | $10 | [Amazon](https://www.amazon.com/dp/B097P2NLVH) |
 | EG STARTS 100 mm illuminated arcade button, blue | $11 | [Amazon](https://www.amazon.com/dp/B072JLSH34) |
 | VGBUY 750-piece M2.5 screw, nut, and washer kit | $10 | [Amazon](https://www.amazon.com/dp/B0FJ1XN2XP) |
-| HiLetgo PN532 NFC/RFID V3 module kit | $9 | [Amazon](https://www.amazon.com/dp/B01I1J17LC) |
-| **Approx. total** | **$150** | |
+| **Approx. total** | **$140** | |
 
-The **Approx. total** covers only the rows above. A complete build also needs the
-NFC cards or tokens, hook-up wire and insulated connectors, a microSD card reader,
-and an enclosure, all listed under "You will also need" in the
-[README](../README.md). Nothing in the table above connects the button to the
-GPIO header.
+The **Approx. total** covers only the rows above. A complete build also needs
+hook-up wire and insulated connectors, a microSD card reader, and an enclosure,
+all listed under [Parts with purchase links](../README.md#parts-with-purchase-links).
+Nothing in the table above connects the button to the GPIO header. Retired
+reader/card parts are deliberately excluded.
 
 The card reader is easy to overlook: many current laptops have no SD slot at all,
 and without one there is no way to write the card. A reader that takes microSD
 directly, such as [this USB-C one](https://www.amazon.com/dp/B0DQ71G4G4), avoids
 also needing the card's full-size adapter.
 
-The table lists the HiLetgo PN532 module, but `messagebox/nfc.py` is written for a
-Waveshare PN532 NFC HAT: it passes a `req` pin, the PN532's P32 "H_Request", and
-the `config/env.example` defaults of `D20` and `D16` are that HAT's documented
-jumper positions. A HiLetgo build needs soldering and its own pin mapping.
+Historical builds listed a HiLetgo PN532 module. That module and the Waveshare
+PN532 HAT are retired hardware references only; no current software loads their
+drivers or pin configuration. A legacy HiLetgo build needs soldering and its own
+pin mapping and must not be presented as a current reference build.
 
 The parts above are the reference build. Other USB speakers and microphones, and other GPIO-connected buttons, may work electrically and with the software, but each substitution is unvalidated. The printable enclosure was designed for the parts in this list. If you change the speaker, microphone, or another part, the 3D-print designs may need a revision; do not assume the substitute will fit the same case.
 
@@ -44,9 +49,9 @@ visual reference, not a physically validated reference build.
 > The image omits LED current limiting. Do not connect a bare LED directly to
 > a GPIO: use a suitable series resistor, and an appropriate driver if the
 > illuminated button requires more current or a higher voltage than GPIO can
-> provide. The PN532 reset/request connections also differ from the software
-> defaults; use the configuration below only for this wiring. Disconnect Pi
-> power before connecting or changing any wires.
+> provide. The PN532 reset/request connections also differed from the retired
+> build's defaults; the historical notes below apply only to that old wiring.
+> Disconnect Pi power before connecting or changing any wires.
 
 ![Community wiring diagram for the Raspberry Pi button, LED, and PN532 I²C module](images/community-wiring.jpeg)
 
@@ -73,25 +78,17 @@ pictured PN532 module, I²C mode is switch **1 ON, 2 OFF**. Check the markings
 and documentation for your exact board, including its reset pin and supply
 requirements; other PN532 modules and HATs may differ.
 
-### Configuration for this diagram
+### Historical reader configuration (not current instructions)
 
-For this wiring, set the following values in `/etc/messagebox/env`:
-
-```sh
-MSGBOX_BUTTON_PIN=17
-MSGBOX_LED_PIN=26
-MSGBOX_NFC_RESET_PIN=D4
-MSGBOX_NFC_REQUEST_PIN=D27
-```
-
-The repository defaults in [`config/env.example`](../config/env.example) are
-instead **D20** for reset (physical pin 38) and **D16** for request (physical
-pin 36). If using those defaults, connect the yellow and purple wires to
-those pins instead. Do not combine one wiring layout with the other settings.
+The PN532 connections in this community image belong to a retired build. Current
+software supports only the button switch and LED shown here. Do not add the
+reader, its reset/request jumpers or any `MSGBOX_NFC_*` settings to a current
+installation. The active button/LED values remain `MSGBOX_BUTTON_PIN=17` and
+`MSGBOX_LED_PIN=26`.
 
 Before applying power, independently check header orientation, every
 connection, LED current limiting, and the module's I²C mode. Then follow the
-[hardware test](../README.md#step-8--test-the-hardware). The image and the
+[hardware test](../README.md#step-5--operate-test-and-accept-the-pair). The image and the
 configuration comparison have been reviewed against the repository; physical
 GPIO, LED, and NFC operation with this exact layout has not been verified as
 part of this contribution.
@@ -127,14 +124,18 @@ LED from a GPIO does not apply to this particular part.
 Current draw was not measured. Verify your own lamp before assuming the same; a
 substitute may need a transistor and a separate supply.
 
-## PN532 NFC HAT configuration
+## Retired historical: PN532 NFC HAT configuration
+
+> [!WARNING]
+> This section is historical hardware documentation only. There is no current
+> NFC service or supported HAT configuration. Do not follow it for a new build.
 
 A Waveshare-style PN532 NFC HAT **does not ship in I²C mode**. Out of the box the
 DIP switches for `SCL` and `SDA` are off and both mode jumpers sit on `L`, which
 selects UART. In that state the chip does not appear on the I²C bus at all: a bus
 scan returns no addresses, rather than an unresponsive device.
 
-For the repository defaults of `MSGBOX_NFC_RESET_PIN=D20` and
+For the retired build's defaults of `MSGBOX_NFC_RESET_PIN=D20` and
 `MSGBOX_NFC_REQUEST_PIN=D16`:
 
 | Setting | Value |

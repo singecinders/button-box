@@ -1,41 +1,46 @@
 # Implemented household dashboard
 
-Implemented 16 September 2026 (Europe/Lisbon), based on `0845e57` on main.
-The archived [prototype](prototype.html) remains a design reference. The actual
-dashboard uses the existing shared HTML, CSS and JavaScript, not the prototype's
-mock state machine.
+The visual system was implemented on 16 September 2026 (Europe/Lisbon), based on
+`0845e57` on main. The editable [prototype](prototype.html) remains a design
+reference. The actual dashboard uses shared HTML, CSS and JavaScript, not the
+prototype's mock state machine. Current product behavior is fixed two-box P2P;
+the design artifacts do not define transport behavior.
 
-## Delivered
+## Delivered visual/system behavior
 
-- Warm-paper button.box palette, outlined cards and buttons, local font stacks.
-- Five existing routes: sticky desktop rail and fixed mobile bottom navigation
-  with safe-area spacing. Nested setup/management views retain their parent tab.
-- Home connection/setup status, explicit attention notice, and **Play the ringtone**
-  with request-only feedback. A ringtone does not verify messaging.
-- Support footer with Box ID, Copy/manual-copy fallback, and the existing owner
-  community link. No identifier in the prominent header.
-- Optional, read-only inventory identity for both servers. No sample ID is installed.
-  Missing/invalid identity displays **Not assigned**. See
+- Warm-paper button.box palette, outlined cards/buttons and local font stacks.
+- Five routes with a sticky desktop rail and fixed mobile bottom navigation,
+  including safe-area spacing. Nested setup/pairing views retain their parent tab.
+- Home Wi-Fi/peer/setup status, explicit attention notice and **Play the
+  ringtone** with request-only feedback. A ringtone does not verify messaging.
+- Support footer with Box ID and Copy/manual-copy fallback, with no identifier in
+  the prominent header.
+- Optional read-only inventory identity for both servers. No sample ID is
+  installed; missing/invalid identity displays **Not assigned**. See
   [assignment and recovery](../../dashboard-identity.md).
-- Existing pairing, NFC feedback, recipient management, settings revisions,
-  queued audio and recovery actions remain in their original handlers.
+- Current fixed-peer offer/join, generation-matched voice proof, settings
+  revisions, queued audio/history and recovery actions in the canonical handlers.
 
-## Verification
+## Historical implementation-time verification
 
-- `make check`: 320 Python tests and 16 JavaScript tests, plus Python/shell syntax,
-  Ruff, ShellCheck and frontend accessibility lint.
-- Added identity file validation, both API state contracts, missing/invalid ID UI,
-  copy success/failure, readiness, request-only ringtone semantics, and
-  focus/scroll regression tests. Existing secure/plain-HTTP clipboard and NFC
-  generation/cancellation tests pass.
-- Browser: all five main routes at 320px had document width exactly 320px, one
-  visible view and the matching current nav item.
-- Browser: settings loaded and a synthetic save retained the selected signal;
-  route changes returned to the heading; support Copy pasted `BOX-42` into a local
-  unsaved test field; incomplete setup showed attention and disabled missing-ID Copy.
-- Browser: onboarding Wi-Fi screen rendered from the shared assets with a synthetic
-  network and no live connection attempt. Desktop and mobile screenshots reviewed.
-- No console warnings/errors on the final runtime preview.
+The following evidence belongs to the original visual implementation, not the
+later P2P migration. It is retained as historical design evidence and was not
+rerun or extended by this documentation-only update:
+
+- At that revision, `make check` ran 320 Python tests and 16 JavaScript tests,
+  plus Python/shell syntax, Ruff, ShellCheck and frontend accessibility lint.
+- Tests covered identity validation, both API state contracts, missing/invalid ID
+  UI, copy success/failure, readiness, request-only ringtone semantics and
+  focus/scroll regressions.
+- All five main routes at 320 px had document width exactly 320 px, one visible
+  view and the matching current nav item.
+- Synthetic settings/route/copy/error previews exercised their then-current UI;
+  onboarding Wi-Fi rendered with a synthetic network and no live connection.
+- Desktop/mobile screenshots were reviewed, with no console warnings/errors on
+  the final runtime preview.
+
+These historical results do not establish current P2P behavior. Run the current
+`make check` and current UI contracts independently.
 
 ### Reproduce the local preview
 
@@ -45,15 +50,19 @@ python3 scripts/dev/dashboard-preview.py --port 8791 --state attention
 python3 scripts/dev/dashboard-preview.py --port 8768 --state setup
 ```
 
-Open the printed loopback URL. The helper uses **synthetic sample data only**:
-`BOX-42`, `Example home`, sample counts/timestamps, and an in-memory settings mock.
-It never connects to a Pi, account or inventory system. Mutations are not backend
-integration evidence. Stop the process to discard mock settings. Ports may be
-changed if occupied.
+Open the printed loopback URL. The helper uses synthetic sample data only,
+including a sample Box ID, labels, counts/timestamps and an in-memory settings
+mock. It never connects to a Pi, tailnet or inventory system. Mutations are not
+backend integration evidence. Stop the process to discard mock settings. Ports
+may be changed if occupied.
 
-### Actual-app screenshots (synthetic data)
+### Historical screenshots (pre-P2P)
 
-| Screen | Screenshot |
+These actual-app captures are **historical pre-P2P design evidence**. They may
+contain retired account, recipient or card concepts and are not current UI
+documentation. The images were not edited during the P2P documentation update.
+
+| Screen | Historical screenshot |
 | --- | --- |
 | Home, 390 × 844 | [Mobile Home](screenshots/implemented-mobile-home.png) |
 | Support footer, 390 × 844 | [Footer](screenshots/implemented-mobile-footer.png) |
@@ -67,15 +76,18 @@ changed if occupied.
 
 ## Remaining gates
 
-No live device was accessed, configured, deployed or rung for this work. Review,
-merge and deployment remain separate approvals. After an authorized test install:
+No live device was accessed, configured, deployed or rung for the original visual
+work, and this documentation update adds no physical evidence. After an
+authorized current-candidate install:
 
-1. Reconcile/install the real unit's inventory ID; verify its footer and Copy on
-   setup and runtime interfaces, including after reboot/reset. Reimage restoration
-   is manual, not implemented automatically.
-2. Test actual iPhone/Safari and captive-portal layouts, clipboard behavior and
+1. Reconcile/install the real unit's inventory ID and verify its footer/Copy on
+   setup and runtime interfaces, including reboot/reset. Reimage restoration is
+   manual.
+2. Test actual phone browser/captive-portal layouts, clipboard behavior and
    narrow/large-text rendering on the household network.
-3. Verify ringtone audio/lamp separately, then receive → play → record → review →
-   send → intended-recipient delivery, NFC pairing and settings persistence.
-
-Local tests and screenshots do not constitute physical or household acceptance.
+3. Verify ringtone audio/lamp separately, then run both boxes through Tailscale
+   offer/join, receive → play → record → review → durable peer-inbox acceptance,
+   actual playback/played receipt, generation isolation and settings persistence.
+4. Exercise direct and relayed paths honestly, peer firewall/ACL separation,
+   Wi-Fi recovery and cold reboot. Local tests and screenshots are not physical
+   or household acceptance.

@@ -1,18 +1,20 @@
-# Runtime card-pairing feedback
+# Retired historical document: runtime card-pairing feedback
 
-Pairing feedback appears inside the selected recipient row, next to its controls.
-A new attempt clears the previous result. The browser distinguishes waiting,
-reader unavailable, reconnecting, confirmed success and unconfirmed completion.
-Cancellation clears pending polling; late responses cannot replace a newer attempt.
+> [!IMPORTANT]
+> NFC/PN532 card pairing and card-based routing were removed from the current
+> product. This file is retained only so old design references are not mistaken
+> for current behavior. It contains no setup or acceptance instructions.
 
-The NFC worker writes a private atomic `nfc-enrollment.result.json` receipt only
-after committing enrollment and its existing audio handoff, before removing the
-active request. It contains an opaque attempt ID and completion time, no card UID
-or recipient identity. The dashboard confirms only a matching receipt within five
-minutes. An absent/expired/cancelled request alone never establishes success.
-The single receipt is overwritten by the next success; old tabs may therefore
-show an unconfirmed result instead of claiming success without evidence.
+The historical design placed pairing feedback in a recipient row and used a
+private enrollment-result receipt to distinguish confirmed completion from an
+unconfirmed browser response. That recipient model, enrollment worker, receipt
+format, physical card workflow and associated acceptance cases are all retired.
+Do not purchase, wire, configure or test a reader for the current release on the
+basis of this document.
 
-Verify on a physical box: successful scan/reassignment, cancellation, two-minute
-expiry, disconnected reader, and retry. Browser tests cannot establish PN532 or
-phone-on-device acceptance. This change is independent of the portrait-layout fix.
+Current Button Box is a voice-only, fixed two-box P2P system. Pairing uses exact
+Tailscale node verification and the browser offer/join/confirm flow; it never
+uses a card or old recipient mapping. See [Architecture](architecture.md),
+[Installation](installation.md) and the active
+[acceptance matrix](box-acceptance.md). Historical NFC case IDs are listed only
+in that matrix's non-active retired section.

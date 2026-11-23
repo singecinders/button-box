@@ -3,11 +3,18 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
+from scripts.dev.validate_acceptance_run import active_matrix_cases
+
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "messagebox" / "onboarding" / "static" / "index.html"
 APP = ROOT / "messagebox" / "onboarding" / "static" / "app.js"
 MATRIX = ROOT / "docs" / "box-acceptance.md"
+
+
+def active_case_ids():
+    rows = active_matrix_cases(MATRIX.read_text(encoding="utf-8"))
+    return {case_id for case_id, _required in rows}
 
 
 CONTROL_CASES = {
@@ -92,9 +99,9 @@ class DashboardControlCoverageTests(unittest.TestCase):
         self.assertEqual(len(parser.controls), len(set(parser.controls)), "control ids must be unique")
         self.assertEqual(set(parser.controls), set(CONTROL_CASES))
 
-        case_ids = set(re.findall(r"^\| (BB-[A-Z]+-[0-9]+) \|", MATRIX.read_text(encoding="utf-8"), re.MULTILINE))
+        case_ids = active_case_ids()
         mapped_ids = {case_id for values in CONTROL_CASES.values() for case_id in values}
-        self.assertFalse(mapped_ids - case_ids, "control mapping references unknown cases")
+        self.assertFalse(mapped_ids - case_ids, "control mapping references unknown or retired cases")
 
     def test_every_dynamic_control_uses_acceptance_wrapper(self):
         source = APP.read_text(encoding="utf-8")
@@ -102,10 +109,14 @@ class DashboardControlCoverageTests(unittest.TestCase):
                          "dynamic buttons need an acceptance case")
         self.assertFalse('document.createElement("a")' in source,
                          "dynamic links need an acceptance case")
-        dynamic_ids = set(re.findall(r'acceptanceControl\("(?:button|a)", "(BB-[A-Z]+-[0-9]+)"', source))
-        case_ids = set(re.findall(r"^\| (BB-[A-Z]+-[0-9]+) \|", MATRIX.read_text(encoding="utf-8"), re.MULTILINE))
+        dynamic_ids = set(re.findall(r'acceptanceControl\("(?:button|a)", "(BB-[A-Z0-9]+-[0-9]+)"', source))
+        case_ids = active_case_ids()
         self.assertTrue(dynamic_ids)
         self.assertFalse(dynamic_ids - case_ids)
+
+    def test_retired_cases_are_not_active_control_targets(self):
+        retired = {"BB-WA-01", "BB-RECIP-01", "BB-NFC-01", "BB-VIDEO-01", "BB-REPLY-01"}
+        self.assertTrue(retired.isdisjoint(active_case_ids()))
 
     def test_active_frontend_has_no_legacy_transport_or_recipient_controls(self):
         source = INDEX.read_text(encoding="utf-8") + APP.read_text(encoding="utf-8")
