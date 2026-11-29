@@ -353,7 +353,7 @@ fi
 
 (cd "$APP_DIR" && sudo /usr/bin/python3 -m messagebox.make_ringtones)
 sudo chmod 0644 "$APP_DIR"/ringtones/*.wav
-"$SCRIPT_DIR/install/tailscale.sh"
+sudo "$SCRIPT_DIR/install/tailscale.sh"
 
 # Stage the selector inputs before Comitup installation. The package installer
 # preserves the selected legacy link while onboarding is armed; migration then
