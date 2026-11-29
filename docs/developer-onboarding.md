@@ -60,7 +60,10 @@ approved backup for anything that must be preserved.
 
 ## Reset consumer Wi-Fi
 
-Follow [Installation](installation.md) for first-time initialization and
+`reset-wifi` is not a prerequisite for Tailscale or pairing. If the existing
+network already works over SSH, keep it and use
+[the preconfigured-network path](installation.md#use-an-already-working-network).
+Follow [Installation](installation.md) for first-time hotspot initialization and
 manufacturer handoff. To return an initialized test Pi to onboarding mode:
 
 ```sh

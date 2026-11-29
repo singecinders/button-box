@@ -24,7 +24,8 @@ Build and provision **two** boxes before pairing them. The journey is:
 1. Buy and assemble the hardware for both boxes.
 2. Image and provision both Pis.
 3. Enroll both exact Pi nodes in one private tailnet and restrict their ACLs.
-4. Complete browser Wi-Fi setup, offer/join pairing and the voice proof on both.
+4. Use the existing network or complete browser Wi-Fi setup, then complete
+   offer/join pairing and the voice proof on both.
 5. Run the two-Pi acceptance checks before delivery.
 
 Each numbered step has a **Done when** checkpoint. Stop and troubleshoot if the
@@ -127,8 +128,12 @@ runtime and onboarding services stopped. It does not pair the boxes. Review the
 included [guided prompt assets](sounds/README.md); setup fails if required
 prompts are missing or invalid.
 
-Initialize protected Wi-Fi onboarding separately on each Pi and record its
-hotspot name, password and setup URL privately:
+**If a Pi already has working Internet access and you can reach it over SSH, do
+not initialize or reset its Wi-Fi.** Skip ahead to Tailscale enrollment; Step 4
+starts its dashboard directly without changing the network.
+
+For a Pi that needs consumer hotspot onboarding, initialize it separately and
+record its hotspot name, password and setup URL privately:
 
 ```sh
 ssh -t admin@button-box-001.local sudo messagebox-init-wifi-onboarding
@@ -141,8 +146,8 @@ existing inventory record; see [dashboard support identity](docs/dashboard-ident
 It never selects a peer.
 
 **Done when:** setup prints `BUTTON BOX SETUP COMPLETE` on both Pis, the intended
-audio devices were detected, each box has its private setup details, and neither
-box has been paired or put into normal runtime.
+audio devices were detected, each hotspot-onboarding box has its private setup
+details, and neither box has been paired or put into normal runtime.
 
 ### Step 3 — Enroll Tailscale and restrict the two nodes
 
@@ -184,14 +189,36 @@ rules, and no other device has peer-port access.
 ### Step 4 — Complete browser pairing and the voice proof
 
 Perform this process with an operator who can coordinate both households.
-If a box is not already in setup mode, arm its protected hotspot locally:
+
+**Already working Wi-Fi:** if you can SSH to a newly provisioned box over its
+existing network, keep that network and start only the dashboard:
+
+```sh
+sudo messageboxctl enable dashboard
+sudo messageboxctl start
+```
+
+Open `http://button-box-NNN.local/`, choose **Advanced → Manage peer box**, and
+continue with pairing step 3 below. After pairing succeeds, start the button and
+receiver before the voice test:
+
+```sh
+sudo messageboxctl enable button peer
+```
+
+Because the target is already active, this also starts those units and their
+required firewall. Runtime pairing needs no Wi-Fi completion handoff or
+`reset-wifi`.
+
+**Hotspot onboarding:** for a box that still needs Wi-Fi configured, arm its
+protected hotspot locally if it is not already in setup mode:
 
 ```sh
 sudo messageboxctl reset-wifi
 ```
 
 This removes saved infrastructure Wi-Fi profiles and enters setup; it does not
-choose or remove a peer. On each box:
+choose or remove a peer. On each hotspot-onboarding box:
 
 1. Join its setup hotspot and open its private setup URL. Copy the URL before
    submitting Wi-Fi credentials because the hotspot will disappear.

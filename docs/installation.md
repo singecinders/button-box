@@ -45,16 +45,20 @@ For each box:
    guaranteed; power down before moving hardware and repeat the physical test.
 4. The Pi needs Internet access during setup. See
    [Internet access for a fresh card](developer-onboarding.md#internet-access-for-a-fresh-card).
-5. Configure protected Wi-Fi onboarding:
+   If that access is already working and you can SSH to the Pi, do **not** run
+   `messagebox-init-wifi-onboarding` or `messageboxctl reset-wifi`; use the
+   preconfigured-network path in section 4 instead.
+5. Only for a box that needs consumer hotspot onboarding, configure the protected
+   hotspot:
 
    ```sh
    sudo messagebox-init-wifi-onboarding
    ```
 
-6. Print that box's number, hotspot name, hotspot password and setup URL. Treat
-   the password and URL as private; do not commit them or retain an unprotected
-   digital copy. Arm recipient handoff, optionally verify the hotspot, then shut
-   down:
+6. For hotspot handoff, print that box's number, hotspot name, hotspot password
+   and setup URL. Treat the password and URL as private; do not commit them or
+   retain an unprotected digital copy. Arm recipient handoff, optionally verify
+   the hotspot, then shut down:
 
    ```sh
    sudo messageboxctl reset-wifi
@@ -121,7 +125,40 @@ second boundary, not a substitute for the two-node ACLs.
 ## 4. Complete browser offer, join and voice proof
 
 Perform these steps on **both** boxes with an operator able to coordinate the two
-households:
+households.
+
+### Use an already working network
+
+If you can already SSH to a newly provisioned box over its working Wi-Fi, no
+hotspot, Wi-Fi password re-entry or `reset-wifi` is needed. SSH connectivity is
+enough for this operator-driven path; keep the existing NetworkManager profile.
+
+1. Enroll Tailscale and apply the two-node ACLs described above. Start only the
+   dashboard on each box:
+
+   ```sh
+   sudo messageboxctl enable dashboard
+   sudo messageboxctl start
+   ```
+
+2. Open `http://button-box-NNN.local/` and choose **Advanced → Manage peer box**.
+   Complete offer/join/confirm as in steps 3–4 of the hotspot procedure below.
+3. After pairing succeeds, enable the remaining runtime units on each box:
+
+   ```sh
+   sudo messageboxctl enable button peer
+   ```
+
+   Because the target is already active, this starts the button and peer receiver
+   as well as the required firewall. Starting the receiver earlier would only
+   make it retry while no fixed-peer configuration exists.
+4. Start or resume the voice test from the dashboard and complete the same
+   two-way proof described below. The box is already in runtime mode, so there is
+   no **Finish setup** or Wi-Fi completion transition.
+
+### Configure Wi-Fi through the protected hotspot
+
+For a box that still needs its Wi-Fi configured:
 
 1. Power on one box, join its setup hotspot with its supplied password, and open
    its printed URL. Copy the URL before submitting Wi-Fi credentials; the
