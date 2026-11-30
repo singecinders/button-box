@@ -213,6 +213,7 @@ def build_parts():
         "lid": f.fuse(front["lid"], rearlid),
         "speaker": front["speaker-reference"],
         "microphone": front["microphone-reference"],
+        "microphone-floor": f.microphone_floor(),
     }
 
 
@@ -237,6 +238,18 @@ def main():
                 (0, 0, H["height"])
             )
         report["parts"][role + "-print"] = export(role + "-print", printable)
+    floor = parts["microphone-floor"]
+    report["parts"]["microphone-floor"] = export("microphone-floor", floor)
+    floor_bounds = floor.BoundingBox()
+    report["parts"]["microphone-floor-print"] = export(
+        "microphone-floor-print", floor.translate((0, 0, -floor_bounds.zmin))
+    )
+    report["microphone_floor"] = {
+        "width_mm": floor_bounds.xlen,
+        "depth_mm": floor_bounds.ylen,
+        "thickness_mm": floor_bounds.zlen,
+        "remaining_roof_clearance_mm": f.M["top_clearance"] - f.M["floor_thickness"],
+    }
     for lift in [0, 0.5, 2, 5, 10, 20, 40, 80]:
         for role in ["base", "speaker"]:
             report["intersections_mm3"][f"lid_lift_{lift}/{role}"] = max(
@@ -248,6 +261,10 @@ def main():
     for role in ["base", "lid", "speaker"]:
         report["intersections_mm3"][f"microphone/{role}"] = max(
             0, volume(parts["microphone"].intersect(parts[role]))
+        )
+    for role in ["base", "lid", "speaker", "microphone"]:
+        report["intersections_mm3"][f"microphone_floor/{role}"] = max(
+            0, volume(floor.intersect(parts[role]))
         )
     for index, slot in enumerate(f.microphone_slots(), 1):
         report["intersections_mm3"][f"microphone_slot_{index}/lid"] = max(
@@ -261,6 +278,13 @@ def main():
     report["intersections_mm3"]["microphone_insertion/lid"] = max(
         0, volume(parts["lid"].intersect(insertion))
     )
+    floor_insertion = f.box(
+        [floor_bounds.xmin, floor_bounds.ymin - 20, floor_bounds.zmin],
+        [floor_bounds.xmax, floor_bounds.ymax, floor_bounds.zmax],
+    )
+    report["intersections_mm3"]["microphone_floor_insertion/lid"] = max(
+        0, volume(parts["lid"].intersect(floor_insertion))
+    )
     cradle = f.microphone_cradle()
     cradle_volume = volume(cradle)
     report["microphone_cradle_coverage"] = volume(
@@ -273,6 +297,7 @@ def main():
     assy = cq.Assembly(name=P["revision"].replace(" ", "-") + "-enclosure")
     assy.add(parts["base"], name="Base", color=cq.Color(0.64, 0.76, 0.79))
     assy.add(parts["lid"], name="Lid", color=cq.Color(0.94, 0.93, 0.89))
+    assy.add(floor, name="Microphone floor", color=cq.Color(0.85, 0.55, 0.25))
     assy.export(str(OUT / "assembly.step"))
     report["files"] = {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest()

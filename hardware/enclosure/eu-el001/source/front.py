@@ -56,8 +56,25 @@ def cylinder(x, y, z0, z1, r):
     return cq.Solid.makeCylinder(r, z1 - z0, cq.Vector(x, y, z0))
 
 
+def microphone_seat_z():
+    return H["roof_under_z"] - M["height"] - M["top_clearance"]
+
+
+def microphone_floor():
+    thickness = M["floor_thickness"]
+    if not 0 < thickness < M["top_clearance"]:
+        raise ValueError("microphone floor must preserve positive roof clearance")
+    seat_z = microphone_seat_z()
+    x0 = M["center_x"] - M["width"] / 2 - M["side_clearance"]
+    x1 = M["center_x"] + M["width"] / 2 + M["side_clearance"]
+    y0 = M["center_y"] - M["depth"] / 2 - M["side_clearance"]
+    y1 = M["center_y"] + M["depth"] / 2 + M["side_clearance"]
+    # The plate rests on the existing ledges and the microphone rests on it.
+    return box([x0, y0, seat_z], [x1, y1, seat_z + thickness])
+
+
 def microphone_cradle():
-    seat_z = H["roof_under_z"] - M["height"] - M["top_clearance"]
+    seat_z = microphone_seat_z()
     bottom_z = seat_z - M["support_thickness"]
     x0 = M["center_x"] - M["width"] / 2 - M["side_clearance"]
     x1 = M["center_x"] + M["width"] / 2 + M["side_clearance"]
@@ -97,7 +114,7 @@ def add_microphone(cap):
 
 
 def microphone_reference():
-    seat_z = H["roof_under_z"] - M["height"] - M["top_clearance"]
+    seat_z = microphone_seat_z() + M["floor_thickness"]
     return box(
         [
             M["center_x"] - M["width"] / 2,

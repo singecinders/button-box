@@ -9,12 +9,12 @@ Reusable enclosure for **two 86 × 80 × 102 mm speakers** and the 62.5 mm squar
 | Purpose | File |
 | --- | --- |
 | Editable assembled enclosure | [assembly.step](exports/assembly.step) |
-| Separate solids in assembly coordinates | [base.step](exports/base.step), [lid.step](exports/lid.step) |
-| Solids oriented for printing | [base-print.step](exports/base-print.step), [lid-print.step](exports/lid-print.step) |
-| Matching print meshes | [base-print.stl](exports/base-print.stl), [lid-print.stl](exports/lid-print.stl) |
+| Separate solids in assembly coordinates | [base.step](exports/base.step), [lid.step](exports/lid.step), [microphone-floor.step](exports/microphone-floor.step) |
+| Solids oriented for printing | [base-print.step](exports/base-print.step), [lid-print.step](exports/lid-print.step), [microphone-floor-print.step](exports/microphone-floor-print.step) |
+| Matching print meshes | [base-print.stl](exports/base-print.stl), [lid-print.stl](exports/lid-print.stl), [microphone-floor-print.stl](exports/microphone-floor-print.stl) |
 | Parametric CAD | [source/build.py](source/build.py), [source/front.py](source/front.py), [parameters.json](parameters.json), [rear-sketches.json](rear-sketches.json) |
 
-Use the two `*-print` parts for slicing in millimeters. The base floor and lid roof lie on Z=0; the lid interior faces upward. `assembly.step` is a review assembly, not a third printable part. Material: PLA. Slice for the actual printer and inspect the toolpath before printing; no machine-specific G-code is included.
+Use the base, lid and microphone-floor `*-print` parts for slicing in millimeters. The base floor, lid roof and microphone-floor underside lie on Z=0; the lid interior faces upward. `assembly.step` is a review assembly, not another printable part. Material: PLA. Slice for the actual printer and inspect the toolpath before printing; no machine-specific G-code is included.
 
 ## Dual-speaker layout
 
@@ -29,6 +29,8 @@ Nominal base size is **247 × 160 × 22.5 mm**. Lid size is **247.5 × 160 × 10
 ## Relocated microphone
 
 The 62.5 × 62.5 × 20 mm microphone remains in a cradle with 0.6 mm side clearance and 0.5 mm roof clearance. Its centre is **Y=20 mm**, behind the speakers and above the Raspberry Pi bay. In S15 the opening faces the front of the lid (negative Y) and the stop wall faces the rear. Slide the microphone in from the front while the lid is removed and before installing the speakers; the rear case wall no longer blocks insertion.
+
+A separate **63.7 × 63.7 × 0.4 mm** plate fills the nominal cradle opening and rests on the existing side ledges beneath the microphone. It consumes 0.4 mm of the roof allowance, leaving **0.1 mm nominal clearance** above the microphone without changing the lid. Slide the plate in from the front, then install the microphone on top of it. The exact nominal fit, insertion friction and thin-plate flexibility need a physical test print before final assembly.
 
 The three sound slots move to **Y=36, 40 and 44 mm**, behind a legacy reader-shaped roof outline retained only for enclosure compatibility. Their lengths remain 42, 48 and 42 mm, each 2 mm wide. The cradle crosses the internal front/rear construction boundary and is generated in both halves before joining.
 
@@ -48,6 +50,6 @@ The build regenerates STEP, print STL and [geometry checks](verification/geometr
 
 Axes: X across the front, negative Y toward the speakers, Z upward from the base underside. Speaker and microphone reference envelopes are used for fit checks and are not exported as printable parts. Speaker rear cross-sections, corner radii, grille details and connector positions remain modelling assumptions; see `parameters.json`.
 
-The build checks one valid solid per printable part, STEP round trips, watertight connected print meshes, two speaker reference solids, expected lid height, complete microphone-cradle coverage, open microphone slots and a swept 20 mm front-insertion path. It also checks speaker/lid/base intersections at eight lid positions and closed-pose microphone intersections with the lid, base and both speakers. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad. STEP geometry is authoritative; recorded hashes identify this export rather than promise byte-identical regeneration.
+The build checks one valid solid per printable part, STEP round trips, watertight connected print meshes, two speaker reference solids, expected lid height, complete microphone-cradle coverage, open microphone slots and swept 20 mm front-insertion paths for the microphone and floor. It also checks speaker/lid/base intersections at eight lid positions and closed-pose microphone/floor intersections with the lid, base and both speakers. STL chord tolerance is 0.001 mm and angular tolerance 0.03 rad. STEP geometry is authoritative; recorded hashes identify this export rather than promise byte-identical regeneration.
 
 The separate [reference assembly audit](verification/reference-assembly.json) is a historical S8 audit. It does **not** cover S15, the speaker pair, relocated microphone or revised clearances, and it is not reproduced by `build.py`. Cable routing, button travel, fastener engagement, speaker insertion, tape retention and continuous assembly paths still need physical verification. Earlier positive print feedback does not establish S15 physical acceptance.

@@ -113,6 +113,53 @@
       "precise_volume_mm3": 285058.5431917278,
       "step_roundtrip_volume_mm3": 285058.5431916012,
       "zero_area_triangles_removed": 2
+    },
+    "microphone-floor": {
+      "valid": true,
+      "solids": 1,
+      "volume_mm3": 1623.076000000023,
+      "bounds_mm": [
+        [
+          21.9,
+          -11.85,
+          85.4
+        ],
+        [
+          85.6,
+          51.85,
+          85.80000000000001
+        ]
+      ],
+      "faces": 6,
+      "surface_types": {
+        "PLANE": 6
+      },
+      "precise_volume_mm3": 1623.076000000023,
+      "step_roundtrip_volume_mm3": 1623.0759999999652
+    },
+    "microphone-floor-print": {
+      "valid": true,
+      "solids": 1,
+      "volume_mm3": 1623.0760000000232,
+      "bounds_mm": [
+        [
+          21.9,
+          -11.85,
+          0.0
+        ],
+        [
+          85.6,
+          51.85,
+          0.4000000000000057
+        ]
+      ],
+      "faces": 6,
+      "surface_types": {
+        "PLANE": 6
+      },
+      "precise_volume_mm3": 1623.0760000000232,
+      "step_roundtrip_volume_mm3": 1623.076,
+      "zero_area_triangles_removed": 0
     }
   },
   "intersections_mm3": {
@@ -136,26 +183,40 @@
     "microphone/base": 0,
     "microphone/lid": 0,
     "microphone/speaker": 0,
+    "microphone_floor/base": 0,
+    "microphone_floor/lid": 0,
+    "microphone_floor/speaker": 0,
+    "microphone_floor/microphone": 0,
     "microphone_slot_1/lid": 0,
     "microphone_slot_2/lid": 0,
     "microphone_slot_3/lid": 0,
-    "microphone_insertion/lid": 0
+    "microphone_insertion/lid": 0,
+    "microphone_floor_insertion/lid": 0
+  },
+  "microphone_floor": {
+    "width_mm": 63.699999999999996,
+    "depth_mm": 63.7,
+    "thickness_mm": 0.4000000000000057,
+    "remaining_roof_clearance_mm": 0.09999999999999998
   },
   "microphone_cradle_coverage": 1.0000000000000024,
   "files": {
-    "assembly.step": "33a3fce1873d56a5654367dd85d680132ef2621b73120ba08589896cc5d050b0",
-    "base-print.step": "17767ba000f88439b403517f9372c22bbcbe76e32c432780d90f8c17165b474e",
+    "assembly.step": "2e86f90fcd5dfd32ee3bbae91852cd6783b3ce5df3f13dd360dbdc4dda36ee64",
+    "base-print.step": "be23d214b6fa62541b0026a73f8fe8b3c9ee6773d36ecc584c1e4c3174f6dee2",
     "base-print.stl": "e88df34df71ec2ea6293cea25bd3a0540e04e5f3c7f9ed83db3c52ef2ea0b7fe",
-    "base.step": "703435a9484d92b5365419c8aede982d5480bb49d428b68698acb3a1c3ec67b0",
-    "lid-print.step": "ec74dfc7fc4caa19b9023f1db5bade29ee1e352fb36a61e9681750ab33f36298",
+    "base.step": "1aa2892700b5c50dc3cd8d0613fe57baa54dd747da8f080fc938d4e66db05fa5",
+    "lid-print.step": "0462e72c56a2c9b56d878b5a79a68957ff58767de403da83565ea94a3631142d",
     "lid-print.stl": "3fcb2a33e2e45292add6107201b47ef04c53c1743fa217bddf20a95bf13afeec",
-    "lid.step": "fbe314de90ae4e3e88251db277024f421f96a60108684b7fc9561008b63e3e68"
+    "lid.step": "b5fa51c16f41e493ee29e22826adfd34a4a0fd1d54e6dd4cb9b13db04353a7a3",
+    "microphone-floor-print.step": "4021844c18600166adf9573dbbb998efb23c78113d31d648bf4efd0807a5cfd5",
+    "microphone-floor-print.stl": "abb0ddcb7199a67e49b8d05bf1460655142c74ff4da964935ab34cabd7122db6",
+    "microphone-floor.step": "16d3347357f0312895de346ea9d0f28f4a231f440f4b1bd75df242645ff3eb6e"
   },
   "source_files": {
-    "source/build.py": "d21efb8c351cf2081295e93fed9b37c5aaf17f7a22f83c2a5a295f85763c0546",
-    "source/front.py": "33eeee70e83c04c244a8b1a4f266f29b31ce95a0b4916ecb90f8371e0bea8eff",
+    "source/build.py": "50c1583c80f2d19c7239911bf6e550c6b977b8483df59160032803a687ad9c1d",
+    "source/front.py": "ccda925341b8e482a7aa84495b975c38c4b8bbc0839c9f548f909c91aec42617",
     "source/section_profiles.py": "e981c244471c9e189e895b654ae6f7a509e97af31f5a0142889950fc565ddd08",
-    "parameters.json": "f4b0d4482931e6dfb339d5bcd7bc3a149f17344fb308497f7c8d6cb7c2be3026",
+    "parameters.json": "a3ef1471cc07229775770ca0cad71486cfd6e2398fa1b03174a4b3881b942688",
     "rear-sketches.json": "53701a046cb7c72828466ed544b5b8d161c6ede53b7dce52c39a36d439cbaad7"
   }
 }
