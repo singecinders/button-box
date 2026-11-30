@@ -29,12 +29,14 @@ For each box:
    Alternatively, clone onto that Pi and run `./scripts/setup.sh` as the
    non-root administrator. Pass `--guided-prompts DIR` to provisioning only for
    an alternate licensed prompt set. Neither path transfers runtime state,
-   enrolls a peer, or starts Button Box/Comitup services.
+   enrolls a peer, starts Button Box services, or installs Comitup.
 
    Setup installs the explicit source allowlist, validates prompts before system
-   changes, installs Tailscale without enrolling it, and holds the Tailscale
-   package for attended updates. On a fresh card it selects the lowest-numbered
-   ALSA capture device and USB playback device and records their card names in
+   changes, checks Pi 4/Debian 13/NetworkManager/Avahi prerequisites, installs
+   Tailscale without enrolling it, and holds the Tailscale package for attended
+   updates. Existing NetworkManager Wi-Fi is preserved. On a fresh card it
+   selects the lowest-numbered ALSA capture device and USB playback device and
+   records their card names in
    `/etc/messagebox/env`; setup fails if either is missing. Existing environment
    customization is otherwise retained.
 
@@ -48,12 +50,16 @@ For each box:
    If that access is already working and you can SSH to the Pi, do **not** run
    `messagebox-init-wifi-onboarding` or `messageboxctl reset-wifi`; use the
    preconfigured-network path in section 4 instead.
-5. Only for a box that needs consumer hotspot onboarding, configure the protected
-   hotspot:
+5. Only for a box that needs consumer hotspot onboarding, install the optional
+   Comitup package from a reviewed repository checkout, then configure the
+   protected hotspot:
 
    ```sh
+   ./scripts/install/comitup.sh
    sudo messagebox-init-wifi-onboarding
    ```
+
+   Canonical provisioning does not perform the Comitup installation step.
 
 6. For hotspot handoff, print that box's number, hotspot name, hotspot password
    and setup URL. Treat the password and URL as private; do not commit them or

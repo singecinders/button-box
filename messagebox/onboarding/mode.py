@@ -254,7 +254,8 @@ def reconcile(
                     timeout=30,
                 )
         elif mode is Mode.RUNTIME:
-            run(["systemctl", "stop", "comitup.service"], check=True, timeout=30)
+            if setup_active:
+                run(["systemctl", "stop", "comitup.service"], check=True, timeout=30)
             if setup_active or (pending_reason == "completion" and not runtime_active):
                 run(["systemctl", "restart", "avahi-daemon.service"], check=True, timeout=30)
             # Requeue the target transaction so any missing enabled Wants are

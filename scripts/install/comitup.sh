@@ -1,4 +1,5 @@
 #!/bin/sh
+# Optional manual hotspot installer; canonical provisioning does not run this.
 # Install the pinned Comitup package without activating Wi-Fi onboarding.
 set -eu
 
@@ -128,7 +129,8 @@ case "$divert_owner" in
 esac
 sudo install -o root -g root -m 0644 "$DBUS_SOURCE" "$DBUS_POLICY"
 
-if [ "$MODE_MIGRATION_PARTIAL" -eq 1 ] && {
+if [ "$MODE_MIGRATION_PARTIAL" -eq 1 ] &&
+   [ "$(dpkg-query -W -f='${Status}' comitup 2>/dev/null || true)" = "install ok installed" ] && {
    [ "$(dpkg-query -W -f='${Version}' comitup 2>/dev/null || true)" != "$COMITUP_VERSION" ] ||
    [ "$(dpkg-query -W -f='${Version}' python3-networkmanager 2>/dev/null || true)" != "$NETWORKMANAGER_VERSION" ];
 }; then
@@ -166,5 +168,18 @@ fi
 trap - EXIT HUP INT TERM
 sudo rm -rf -- "$TMP_DIR"
 TMP_DIR=
+
+sudo systemd-analyze verify \
+  /usr/lib/systemd/system/comitup.service \
+  /usr/lib/systemd/system/comitup-web.service \
+  /etc/systemd/system/messagebox-onboarding-home.service \
+  /etc/systemd/system/messagebox-onboarding-complete.service \
+  /etc/systemd/system/messagebox-onboarding-complete.path \
+  /etc/systemd/system/messagebox-onboarding-button.service \
+  /etc/systemd/system/messagebox-onboarding-voice-gate.service \
+  /etc/systemd/system/messagebox-onboarding-voice.path \
+  /etc/systemd/system/messagebox-onboarding-voice.target \
+  /etc/systemd/system/messagebox-peer-pairing.service \
+  /etc/systemd/system/messagebox-wifi-reset.service
 
 echo "Installed Comitup $COMITUP_VERSION; service remains inactive."

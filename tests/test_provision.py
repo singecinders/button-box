@@ -175,6 +175,47 @@ esac
             "CALL\tadmin@message-box.local\trm -rf -- '/tmp/messagebox-provision.test'",
         )
 
+    def test_setup_skips_comitup_but_preserves_manual_network_checks(self):
+        setup = (ROOT / "scripts" / "setup.sh").read_text(encoding="utf-8")
+        provision = PROVISION.read_text(encoding="utf-8")
+
+        self.assertNotIn(
+            'MSGBOX_MODE_MIGRATION_PENDING=1 "$SCRIPT_DIR/install/comitup.sh"',
+            setup,
+        )
+        self.assertNotIn("  scripts/install/comitup.sh \\\n", setup)
+        verification = setup.split("sudo systemd-analyze verify \\\n", 1)[1].split(
+            "\n\n", 1
+        )[0]
+        self.assertNotIn("onboarding", verification)
+        self.assertNotIn("comitup", verification)
+        self.assertIn("--exclude=scripts/install/comitup.sh", provision)
+        for required_check in (
+            "Button Box setup requires aarch64.",
+            "Button Box setup requires Debian arm64.",
+            "Button Box setup is validated only on Raspberry Pi 4.",
+            "NetworkManager must be active.",
+            "NetworkManager must manage wlan0.",
+            "Avahi must already be active.",
+            "Avahi must already be enabled.",
+        ):
+            self.assertIn(required_check, setup)
+        self.assertIn("Comitup installation was skipped", setup)
+        installer = (ROOT / "scripts" / "install" / "comitup.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Optional manual hotspot installer", installer)
+        self.assertIn("dpkg-query -W -f='${Status}' comitup", installer)
+        self.assertIn("install ok installed", installer)
+        self.assertIn("sudo systemd-analyze verify", installer)
+        for document in (
+            setup,
+            (ROOT / "README.md").read_text(encoding="utf-8"),
+            (ROOT / "docs" / "installation.md").read_text(encoding="utf-8"),
+        ):
+            self.assertNotIn("sudo ./scripts/install/comitup.sh", document)
+            self.assertIn("./scripts/install/comitup.sh", document)
+
     def test_missing_prompt_pack_fails_before_connecting(self):
         result = self._run(
             "admin@message-box.local", prompt_dir=self.root / "missing-prompts"

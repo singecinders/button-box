@@ -65,7 +65,7 @@ echo "Copying installation files to $TARGET:$REMOTE_SOURCE"
 (
 cd "$REPO_DIR"
 REPO_DIR=.
-rsync -azR \
+rsync -azR --exclude=scripts/install/comitup.sh \
   "$REPO_DIR/./config/env.example" \
   "$REPO_DIR/./config/peer.nft" \
   "$REPO_DIR/./config/onboarding/" \

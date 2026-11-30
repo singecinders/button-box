@@ -64,7 +64,9 @@ approved backup for anything that must be preserved.
 network already works over SSH, keep it and use
 [the preconfigured-network path](installation.md#use-an-already-working-network).
 Follow [Installation](installation.md) for first-time hotspot initialization and
-manufacturer handoff. To return an initialized test Pi to onboarding mode:
+manufacturer handoff, including the optional manual Comitup installation step.
+Canonical provisioning does not install Comitup. To return an initialized test
+Pi to onboarding mode:
 
 ```sh
 sudo messageboxctl reset-wifi

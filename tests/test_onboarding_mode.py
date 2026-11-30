@@ -25,8 +25,9 @@ def load_generator():
 
 
 class Runner:
-    def __init__(self, *, active=(), fail=()):
+    def __init__(self, *, active=(), missing=(), fail=()):
         self.active = set(active)
+        self.missing = set(missing)
         self.fail = {tuple(command) for command in fail}
         self.calls = []
 
@@ -35,6 +36,8 @@ class Runner:
         self.calls.append((command, kwargs))
         if tuple(command) in self.fail:
             raise subprocess.CalledProcessError(1, command)
+        if command[:3] == ["systemctl", "is-active", "--quiet"] and command[-1] in self.missing:
+            return subprocess.CompletedProcess(command, 4)
         return subprocess.CompletedProcess(
             command,
             0 if command[-1] in self.active else 3,
@@ -156,10 +159,28 @@ raise SystemExit(1)
             [
                 ["systemctl", "is-active", "--quiet", "comitup.service"],
                 ["systemctl", "is-active", "--quiet", "messagebox.target"],
-                ["systemctl", "stop", "comitup.service"],
                 ["systemctl", "start", "messagebox.target"],
             ],
         )
+
+    def test_runtime_reconcile_stops_only_active_optional_comitup(self):
+        for runner, expected_stop in (
+            (Runner(active={"comitup.service"}), True),
+            (Runner(missing={"comitup.service"}), False),
+        ):
+            with self.subTest(expected_stop=expected_stop):
+                selected = mode.reconcile(
+                    enabled_path=self.marker,
+                    lock_path=self.lock,
+                    pending_path=self.pending,
+                    run=runner,
+                    trusted_uid=self.uid,
+                )
+                self.assertIs(selected, mode.Mode.RUNTIME)
+                commands = [call[0] for call in runner.calls]
+                stop = ["systemctl", "stop", "comitup.service"]
+                self.assertEqual(stop in commands, expected_stop)
+                self.assertIn(["systemctl", "start", "messagebox.target"], commands)
 
     def test_failed_reconcile_is_bounded_and_later_request_can_retry(self):
         self.pending.write_text("transition\n", encoding="ascii")

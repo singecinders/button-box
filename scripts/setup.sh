@@ -42,6 +42,47 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 1
 fi
 
+[ "$(uname -m)" = aarch64 ] || {
+  echo "Button Box setup requires aarch64." >&2
+  exit 1
+}
+[ "$(dpkg --print-architecture)" = arm64 ] || {
+  echo "Button Box setup requires Debian arm64." >&2
+  exit 1
+}
+[ -r /proc/device-tree/model ] || {
+  echo "Raspberry Pi model information is unavailable." >&2
+  exit 1
+}
+case $(tr -d '\000' </proc/device-tree/model) in
+  *"Raspberry Pi 4 Model"*) ;;
+  *)
+    echo "Button Box setup is validated only on Raspberry Pi 4." >&2
+    exit 1
+    ;;
+esac
+. /etc/os-release
+[ "${VERSION_CODENAME:-}" = trixie ] || {
+  echo "Raspberry Pi OS/Debian trixie is required." >&2
+  exit 1
+}
+systemctl is-active --quiet NetworkManager.service || {
+  echo "NetworkManager must be active." >&2
+  exit 1
+}
+nmcli -g GENERAL.NM-MANAGED device show wlan0 2>/dev/null | grep -qx yes || {
+  echo "NetworkManager must manage wlan0." >&2
+  exit 1
+}
+systemctl is-active --quiet avahi-daemon.service || {
+  echo "Avahi must already be active." >&2
+  exit 1
+}
+systemctl is-enabled --quiet avahi-daemon.service || {
+  echo "Avahi must already be enabled." >&2
+  exit 1
+}
+
 for name in $PACKAGE_PYTHON $DASHBOARD_PYTHON $ONBOARDING_PYTHON $STATIC_ASSETS; do
   if [ ! -r "$REPO_DIR/messagebox/$name" ]; then
     echo "Missing repository file: messagebox/$name" >&2
@@ -54,7 +95,6 @@ for path in \
   config/onboarding/comitup.conf.template \
   config/onboarding/comitup-dbus.conf \
   config/onboarding/firewall.nft \
-  scripts/install/comitup.sh \
   scripts/install/audio_config.py \
   scripts/install/messagebox-mode-migrate.py \
   scripts/install/p2p_migrate.py \
@@ -355,9 +395,8 @@ fi
 sudo chmod 0644 "$APP_DIR"/ringtones/*.wav
 sudo "$SCRIPT_DIR/install/tailscale.sh"
 
-# Stage the selector inputs before Comitup installation. The package installer
-# preserves the selected legacy link while onboarding is armed; migration then
-# removes the legacy links in marker-safe order after all package hooks finish.
+# Install or migrate the boot selector without installing Comitup. The optional
+# hotspot installer can be run separately from a reviewed repository checkout.
 sudo install -o root -g root -m 0644 \
   "$REPO_DIR/systemd/messagebox.target" /etc/systemd/system/messagebox.target
 sudo install -o root -g root -m 0644 \
@@ -375,7 +414,6 @@ sudo install -o root -g root -m 0755 \
   "$REPO_DIR/systemd/messagebox-mode-generator" "$MODE_GENERATOR_STAGE"
 sudo /usr/bin/python3 /usr/lib/messagebox/messagebox-mode-migrate.py \
   --check "$MODE_GENERATOR_STAGE"
-MSGBOX_MODE_MIGRATION_PENDING=1 "$SCRIPT_DIR/install/comitup.sh"
 sudo /usr/bin/python3 /usr/lib/messagebox/messagebox-mode-migrate.py \
   "$MODE_GENERATOR_STAGE"
 sudo systemctl stop messagebox-mode-reconcile.path messagebox-mode-reconcile.service
@@ -453,17 +491,7 @@ sudo systemd-analyze verify \
   /etc/systemd/system/messagebox-peer-firewall.service \
   /etc/systemd/system/messagebox-dash.service \
   /etc/systemd/system/messagebox-wifi-change.service \
-  /etc/systemd/system/messagebox-wifi-change.path \
-  /usr/lib/systemd/system/comitup-web.service \
-  /etc/systemd/system/messagebox-onboarding-home.service \
-  /etc/systemd/system/messagebox-onboarding-complete.service \
-  /etc/systemd/system/messagebox-onboarding-complete.path \
-  /etc/systemd/system/messagebox-onboarding-button.service \
-  /etc/systemd/system/messagebox-onboarding-voice-gate.service \
-  /etc/systemd/system/messagebox-onboarding-voice.path \
-  /etc/systemd/system/messagebox-onboarding-voice.target \
-  /etc/systemd/system/messagebox-peer-pairing.service \
-  /etc/systemd/system/messagebox-wifi-reset.service
+  /etc/systemd/system/messagebox-wifi-change.path
 
 PYTHONPYCACHEPREFIX=$(mktemp -d)
 export PYTHONPYCACHEPREFIX
@@ -487,7 +515,11 @@ printf '%s\n' \
   '============================================================' \
   '             ✅ BUTTON BOX SETUP COMPLETE ✅' \
   '============================================================' \
-  'No Button Box runtime or Comitup services were started.' \
+  'No Button Box runtime services were started.' \
+  'Comitup installation was skipped; NetworkManager Wi-Fi was preserved.' \
+  '' \
+  'MANUAL WI-FI / RUNTIME PAIRING' \
+  '  Use the preconfigured-network path in docs/installation.md.' \
   '' \
   'DEV FLOW' \
   '  Run the standalone shell setup and hardware checks:' \
@@ -495,7 +527,9 @@ printf '%s\n' \
   '' \
   '============================= OR =============================' \
   '' \
-  'CONSUMER HANDOFF (MANUFACTURER)'
+  'OPTIONAL CONSUMER HANDOFF (MANUAL COMITUP INSTALL)' \
+  '  From a reviewed repository checkout on the Pi, first run:' \
+  '    ./scripts/install/comitup.sh'
 if sudo test -e "$ONBOARDING_CONFIG_DIR/configured"; then
   printf '%s\n' \
     '  Wi-Fi credentials already exist. Confirm they are recorded.'

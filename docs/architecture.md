@@ -26,7 +26,8 @@ it does not replace tailnet ACLs. The pairing offer server also binds only to a
 literal Tailscale address. The dashboard is a different trust boundary on port
 80: it is not a proxy to either peer port.
 
-Setup uses these additional units:
+Optional hotspot setup, after manually running `scripts/install/comitup.sh`, uses
+these additional units. Canonical provisioning does not install Comitup:
 
 | Unit | Role |
 | --- | --- |

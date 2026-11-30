@@ -34,10 +34,10 @@ Pi, GPIO, audio, Wi-Fi, Tailscale or two-box pass.
 
 ### Step 1 — Buy and assemble the hardware
 
-Raspberry Pi 4B is the board accepted by the current installer. The Comitup
-installer deliberately refuses other boards, including Pi Zero 2 W; do not
-bypass that check on a working device. Use Raspberry Pi OS Lite 64-bit based on
-Debian 13 on both Pis.
+Raspberry Pi 4B is the board accepted by the current installer. Provisioning
+deliberately refuses other boards, including Pi Zero 2 W; do not bypass that
+check on a working device. Use Raspberry Pi OS Lite 64-bit based on Debian 13
+on both Pis.
 
 #### Parts with purchase links
 
@@ -124,16 +124,19 @@ exact hostname from the repository root:
 
 Provisioning installs the reviewed source into fixed system paths, detects the
 attached audio devices, installs Tailscale without enrolling it, and leaves
-runtime and onboarding services stopped. It does not pair the boxes. Review the
-included [guided prompt assets](sounds/README.md); setup fails if required
-prompts are missing or invalid.
+runtime and onboarding services stopped. It does not install Comitup or pair the
+boxes; existing NetworkManager Wi-Fi remains in place. Review the included
+[guided prompt assets](sounds/README.md); setup fails if required prompts are
+missing or invalid.
 
 **If a Pi already has working Internet access and you can reach it over SSH, do
 not initialize or reset its Wi-Fi.** Skip ahead to Tailscale enrollment; Step 4
 starts its dashboard directly without changing the network.
 
-For a Pi that needs consumer hotspot onboarding, initialize it separately and
-record its hotspot name, password and setup URL privately:
+The optional hotspot implementation remains available for manual use. For a Pi
+that needs it, first run `./scripts/install/comitup.sh` from a reviewed
+repository checkout on that Pi, then initialize onboarding separately and record
+its hotspot name, password and setup URL privately:
 
 ```sh
 ssh -t admin@button-box-001.local sudo messagebox-init-wifi-onboarding
